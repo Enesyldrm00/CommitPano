@@ -9,7 +9,7 @@
 - **API:** Express 5. Ortam değişkenleri açılışta Zod ile doğrulanıyor. Tek tip hata formatı ve merkezi hata işleyici, pino logları (çerez, authorization ve şifre alanları gizli), helmet, sadece `WEB_ORIGIN`'e açık CORS. `/healthz` veritabanı ve Redis'i yokluyor.
 - **Veritabanı:** Prisma 7 ile Bölüm 4'teki 14 tablo ve ilk migration (`rank` kolonu `COLLATE "C"`).
 - **Web:** Next.js 16, Tailwind 4, shadcn/ui; üst bar, kenar çubuğu, açık/koyu tema, API istemcisi, TanStack Query.
-- **Testler (Vitest):** shared 3, API 26, web 14. Sağlık kontrolünün 503 yolları, hata formatı, CORS, ortam şeması, enum senkronu ve collation.
+- **Testler (Vitest):** shared 3, API 81, web 22 (faz sonu rutininde uç durumlar eklendi: config sınırları, body-parser hataları, CORS preflight, log redact, Redis gerçekten kapalıyken 503). Sağlık kontrolünün 503 yolları, hata formatı, CORS, ortam şeması, enum senkronu ve collation.
 - **CI:** GitHub Actions'da install → lint → format → typecheck → migration → test.
 - **ADR-0001:** teknoloji seçimi.
 
@@ -22,6 +22,9 @@
 - Web'de `cacheComponents` ve `partialPrefetching` açık (create-next-app varsayılanı): sayfalar varsayılan olarak önceden render edilir, dinamik veri (çerez, istek başlıkları) okuyan kısımlar `<Suspense>` içinde olmalı. Faz 2'de veri çekerken bu kurala dikkat.
 - pnpm 12 kurulum betiklerini engelliyor. Yeni bir paket betik isterse `pnpm-workspace.yaml` → `allowBuilds`'e eklenmeli, yoksa kurulum durur.
 - `next dev` ayarlar kapatılmazsa `AGENTS.md` üretiyor (`agentRules`, `experimental.agentUpgrade`).
+- `effect` paketi `pnpm-workspace.yaml` → `overrides` ile `^3.22.6`'ya zorlanıyor (GHSA-7589-6fvf-x4pw, Prisma CLI zinciri). Prisma düzeltilmiş sürüm çıkarınca override kaldırılmalı.
+- `logger.test.ts` pino'nun iç akışına `pino.symbols.streamSym` ile erişiyor (dokümante ama iç detay); pino yükseltmesinde ilk kırılacak test bu.
+- Log redact yolları tek seviye iç içeliği kapsıyor (`*.password`); `{ body: { user: { password } } }` gizlenmez. Faz 1'de auth gövdeleri ve token alanları için genişletilmeli.
 - Sunucu kapanırken bağlantıları düzgün kapatma (graceful shutdown) yok; Faz 3'te Docker'a geçerken eklenecek.
 
 ## Kararlar
@@ -65,3 +68,7 @@ Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
 - **CORS sabit origin:** `cors` başlığı her istekte `WEB_ORIGIN` olarak yazar, gelen origin'i yansıtmaz; tarayıcı eşleşmeyen origin'e yanıtı vermez. Test bunu (yansıtmadığını) doğruluyor.
 - **Testlerde iki `no-unsafe-*` kuralı kapalı:** Supertest'in `res.body`'si ve `expect.any()` `any` döner.
 - **Web'de de Vitest (API istemcisi testleri):** ROADMAP sadece shared ve API diyordu; ama `apiFetch` bir özellik ve testi olmadan bitmiş sayılmaz.
+- **Body-parser hataları `status` 4xx + `expose: true` ile tanınıyor, `type` önekiyle değil:** `entity.*` kontrolü desteklenmeyen charset/encoding'i kaçırıyordu, bozuk gzip hatası ise hiç `type` taşımıyor; hepsi 500 dönüyordu. Bedeli: http-errors fırlatan başka bir ara katman eklenirse onun 4xx'i de 400 olur (testle sabit); öyle bir kütüphane gelirse kontrol daraltılır.
+- **`WEB_ORIGIN` refine'ında önce `URL.canParse`:** Zod 4'te `refine`, önceki `z.url()` kontrolü başarısız olsa da çalışıyor; `new URL()` fırlatınca `safeParse` hata nesnesi yerine exception atıyordu ve değer yığın iziyle basılıyordu.
+- **CI action'ları commit SHA ile sabit (sürüm yorumda), `persist-credentials: false`:** Tag sonradan başka commit'e taşınabilir; SHA değişmez. Checkout token'ı diske yazılmıyor, sonraki adımlar onu göremez.
+- **Testler yerelde kök `.env`'e ihtiyaç duyuyor:** `vitest.config.ts` sadece `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`'i ayarlıyor; `TEST_DATABASE_URL`, `PORT`, `API_URL`, `WEB_ORIGIN` `.env`'den (CI'da iş akışının `env` bloğundan) geliyor.

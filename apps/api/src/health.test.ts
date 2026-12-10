@@ -57,3 +57,23 @@ describe("GET /healthz", () => {
     });
   });
 });
+
+describe("GET /healthz with a really closed Redis client", () => {
+  // Mock değil: istemci gerçekten kapalı. İstek asılı kalmamalı ve 500 değil 503 dönmeli.
+  it("returns 503 with redis down instead of hanging or 500", async () => {
+    redis.destroy();
+    try {
+      const res = await request(app).get("/healthz");
+
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual({
+        status: "unavailable",
+        database: "ok",
+        redis: "down",
+      });
+    } finally {
+      // Sonraki testler ve setup'taki flushDb için bağlantıyı geri aç.
+      await redis.connect();
+    }
+  });
+});

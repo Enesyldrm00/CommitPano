@@ -13,7 +13,9 @@ export const envSchema = z.object({
   // Access-Control-Allow-Origin'e aynen yazar, tarayıcı eşleştiremezse CORS sessizce bozulur.
   WEB_ORIGIN: z
     .url({ protocol: /^https?$/ })
-    .refine((value) => new URL(value).origin === value, {
+    // Zod 4'te refine, z.url() başarısız olsa da çalışır; canParse olmadan
+    // new URL() fırlatır ve safeParse hata dönmek yerine exception atar.
+    .refine((value) => URL.canParse(value) && new URL(value).origin === value, {
       error: "Sadece origin olmalı (ör. http://localhost:3000, sonda / yok)",
     }),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),

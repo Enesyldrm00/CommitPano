@@ -33,18 +33,23 @@ export const notFoundHandler: RequestHandler = (_req, _res, next) => {
   next(new HttpError(404, "NOT_FOUND", "Kaynak bulunamadı"));
 };
 
-// express.json()'ın fırlattığı hatalar bu alanları taşır (body-parser).
-function isBodyParserError(
+// express.json()'ın fırlattığı hatalar (body-parser, http-errors ile): bozuk JSON,
+// büyük gövde, desteklenmeyen charset/encoding, bozuk gzip... İstemci hatalarında
+// status 4xx ve expose true olur. `type` önekine bakmak (entity.*) bazılarını kaçırıyordu;
+// bozuk gzip hatası hiç `type` taşımıyor. Bedeli: http-errors fırlatan başka bir ara katman
+// (bugün yok) 401/403/429 fırlatırsa o da 400 olur; böyle biri eklenirse burası daraltılmalı.
+function isClientRequestError(
   err: unknown,
-): err is { status: number; type: string } {
+): err is { status: number; expose: true } {
   return (
     typeof err === "object" &&
     err !== null &&
-    "type" in err &&
-    typeof err.type === "string" &&
-    err.type.startsWith("entity.") &&
     "status" in err &&
-    typeof err.status === "number"
+    typeof err.status === "number" &&
+    err.status >= 400 &&
+    err.status < 500 &&
+    "expose" in err &&
+    err.expose === true
   );
 }
 
@@ -61,8 +66,8 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
 
   if (err instanceof HttpError) {
     httpError = err;
-  } else if (isBodyParserError(err) && err.status < 500) {
-    // Bozuk JSON, çok büyük gövde vb. İstemci hatası; ayrıntıyı (yığın izi) sızdırma.
+  } else if (isClientRequestError(err)) {
+    // Bozuk JSON, büyük gövde, desteklenmeyen charset/encoding, bozuk gzip; ayrıntıyı (yığın izi) sızdırma.
     httpError = new HttpError(
       400,
       "VALIDATION_ERROR",

@@ -7,3 +7,7 @@ allowBuilds:
   prisma: true
   sharp: false
   unrs-resolver: false
+# effect <=3.22.0'da yüksek açık (GHSA-7589-6fvf-x4pw); prisma@7.10.1 → @prisma/config
+# üzerinden 3.20.0 geliyor. Prisma düzeltilmiş sürümü çıkarınca bu satır kaldırılacak.
+overrides:
+  effect: ^3.22.6

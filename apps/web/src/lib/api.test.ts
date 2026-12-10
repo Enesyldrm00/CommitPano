@@ -137,3 +137,85 @@ describe("apiFetch", () => {
     });
   });
 });
+
+// Faz 0 sonu: istemcinin uç durumları.
+describe("apiFetch edge cases", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("throws without calling fetch when NEXT_PUBLIC_API_URL is missing", async () => {
+    // API_URL modül yüklenirken okunuyor; ortamı değiştirip modülü yeniden yükle.
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "");
+    vi.resetModules();
+    const fresh = await import("./api");
+
+    await expect(fresh.apiFetch("/x")).rejects.toThrow(/NEXT_PUBLIC_API_URL/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not add Content-Type when there is no body (avoids CORS preflight)", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+
+    await apiFetch("/x");
+
+    const headers = new Headers(fetchMock.mock.calls[0]![1]?.headers);
+    expect(headers.has("Content-Type")).toBe(false);
+  });
+
+  it("respects a caller Content-Type given with a lowercase header name", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+
+    await apiFetch("/x", {
+      method: "POST",
+      body: "a",
+      headers: { "content-type": "text/plain" },
+    });
+
+    const headers = new Headers(fetchMock.mock.calls[0]![1]?.headers);
+    expect(headers.get("Content-Type")).toBe("text/plain");
+  });
+
+  it("always sends cookies even if the caller passes credentials: omit", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+
+    await apiFetch("/x", { credentials: "omit" });
+
+    expect(fetchMock.mock.calls[0]![1]?.credentials).toBe("include");
+  });
+
+  it("error response with empty body → UNKNOWN_ERROR keeping the status", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }));
+
+    await expect(apiFetch("/x")).rejects.toMatchObject({
+      status: 401,
+      code: "UNKNOWN_ERROR",
+    });
+  });
+
+  it("API error without details → ApiError.details is undefined", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(404, { error: { code: "NOT_FOUND", message: "Yok" } }),
+    );
+
+    const error = await apiFetch("/x").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).details).toBeUndefined();
+  });
+});
+
+describe("parseErrorBody edge cases", () => {
+  it("ignores details that is not an array", () => {
+    expect(
+      parseErrorBody({
+        error: { code: "X", message: "m", details: "dizi değil" },
+      }),
+    ).toEqual({ code: "X", message: "m", details: undefined });
+  });
+
+  it("rejects error: null", () => {
+    expect(parseErrorBody({ error: null })).toBeNull();
+  });
+});
