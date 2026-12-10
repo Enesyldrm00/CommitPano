@@ -1,0 +1,82 @@
+# Her push ve PR'da: kurulum → lint → tip kontrolü → test veritabanına migration → testler.
+name: CI
+
+on:
+  # Dallardaki iş PR üzerinden test edilir; push'ta sadece main (aksi halde PR'daki
+  # her push CI'ı iki kez çalıştırırdı).
+  push:
+    branches: [main]
+  pull_request:
+
+# Aynı dalda yeni bir push gelince eskisinin çalışmasını iptal et.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# GITHUB_TOKEN sadece kodu okuyabilsin (en az yetki).
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Yerel Docker Compose'daki imajların aynısı; sadece test veritabanı gerekiyor.
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: commitpano
+          POSTGRES_PASSWORD: commitpano
+          POSTGRES_DB: commitpano_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U commitpano -d commitpano_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:8.12-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+
+    # .env.example'ın Faz 0 değişkenleri; buradaki şifreler sadece CI'ın geçici servisleri için.
+    env:
+      NODE_ENV: test
+      PORT: 4000
+      API_URL: http://localhost:4000
+      WEB_ORIGIN: http://localhost:3000
+      DATABASE_URL: postgresql://commitpano:commitpano@localhost:5432/commitpano_test
+      TEST_DATABASE_URL: postgresql://commitpano:commitpano@localhost:5432/commitpano_test
+      REDIS_URL: redis://localhost:6379
+      NEXT_PUBLIC_API_URL: http://localhost:4000
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # pnpm sürümü package.json'daki packageManager alanından okunur.
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      # --frozen-lockfile: lockfile package.json'la uyuşmazsa kurma, hata ver.
+      # postinstall Prisma istemcisini üretir.
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+
+      - run: pnpm format:check
+
+      - run: pnpm typecheck
+
+      - name: Test veritabanına migration
+        run: pnpm --filter @commitpano/api exec prisma migrate deploy
+
+      - run: pnpm test

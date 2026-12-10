@@ -2,6 +2,7 @@
 // Tüm monorepo için tek ESLint yapılandırması; kökte `pnpm lint` ile çalışır.
 import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
+import nextVitals from "eslint-config-next/core-web-vitals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
@@ -32,9 +33,25 @@ export default defineConfig(
       // işleyicisi 4 parametresinden tanınır, _next kullanılmasa da yazılmalı).
       "@typescript-eslint/no-unused-vars": [
         "error",
-        { argsIgnorePattern: "^_" },
+        // ignoreRestSiblings: const { a, ...rest } = obj ile bir alanı çıkarmak serbest.
+        { argsIgnorePattern: "^_", ignoreRestSiblings: true },
       ],
     },
+  },
+  {
+    // Testlerde Supertest'in res.body'si ve expect.any() tipsiz (any) döner;
+    // her satırda tip dönüşümü yazmak testi okunmaz yapar.
+    files: ["**/*.test.{ts,tsx}"],
+    rules: {
+      "@typescript-eslint/no-unsafe-assignment": "off",
+      "@typescript-eslint/no-unsafe-member-access": "off",
+    },
+  },
+  {
+    // Next.js kuralları (React, hooks, erişilebilirlik, Core Web Vitals) sadece web'de.
+    files: ["apps/web/**/*.{js,mjs,cjs,ts,mts,cts,tsx}"],
+    extends: [nextVitals],
+    settings: { next: { rootDir: "apps/web/" } },
   },
   {
     // Düz JS dosyaları (ör. bu yapılandırma) hiçbir tsconfig'e dahil değil;

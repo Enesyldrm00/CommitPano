@@ -28,3 +28,12 @@ secrets/
 
 # Prisma ile üretilen istemci (postinstall'da yeniden üretilir)
 apps/api/src/generated/
+
+# Next.js (apps/web)
+out/
+.vercel/
+next-env.d.ts
+*.tsbuildinfo
+
+# Vitest çıktıları
+.vitest/
