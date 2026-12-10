@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Node'un ESM kurallarını birebir uygular: göreli importlarda .js uzantısı zorunlu.
+    "module": "nodenext",
+    "target": "es2024",
+    "lib": ["es2024"],
+    "types": ["node"],
+    // Geliştirmede tsx çalıştırır; tsc şimdilik sadece tip kontrolü yapar.
+    // Üretim derlemesi Faz 3'te (Dockerfile) eklenecek.
+    "noEmit": true
+  },
+  "include": ["src", "prisma.config.ts"]
+}

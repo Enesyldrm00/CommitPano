@@ -25,3 +25,6 @@ secrets/
 
 # Loglar
 *.log
+
+# Prisma ile üretilen istemci (postinstall'da yeniden üretilir)
+apps/api/src/generated/

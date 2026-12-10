@@ -12,6 +12,8 @@ export default defineConfig(
     "**/coverage/",
     "**/playwright-report/",
     "**/test-results/",
+    // Prisma'nın ürettiği istemci (apps/api/src/generated)
+    "**/src/generated/",
   ]),
   {
     files: ["**/*.{js,mjs,cjs,ts,mts,cts,tsx}"],
@@ -24,6 +26,14 @@ export default defineConfig(
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
+    },
+    rules: {
+      // "_" ile başlayan argümanlar bilerek kullanılmıyor (ör. Express hata
+      // işleyicisi 4 parametresinden tanınır, _next kullanılmasa da yazılmalı).
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_" },
+      ],
     },
   },
   {

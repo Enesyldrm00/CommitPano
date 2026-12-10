@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../../tsconfig.base.json",
+  // Bu paket derlenmez: tüketiciler (tsx, Vitest, Next.js) src/*.ts dosyalarını
+  // doğrudan kendileri derler. tsc sadece tip kontrolü için çalışır.
+  "compilerOptions": {
+    // En katı çözümleme: burada geçen kod hem Node API'de hem Next.js'te çalışır.
+    // Göreli importlarda .js uzantısı zorunlu (ör. "./ranking/index.js").
+    "module": "nodenext",
+    "target": "es2024",
+    "lib": ["es2024"],
+    // Ortamdan bağımsız saf kod: Node ya da DOM tiplerine erişim yok.
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["src"]
+}

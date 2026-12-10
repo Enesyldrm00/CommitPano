@@ -1,0 +1,306 @@
+// Veri modeli: ROADMAP Bölüm 4.
+// Kurallar: model adları PascalCase, alanlar camelCase; veritabanında snake_case (@map/@@map).
+// Kimlikler UUID. Bağlantı adresi prisma.config.ts'de.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  // API "type": "module" + "module": "nodenext": ESM ve importlarda .js uzantısı.
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Enum değerleri packages/shared'daki sabitlerle birebir aynı olmalı (testle doğrulanacak).
+// Veritabanı da geçersiz değeri reddetsin diye Postgres enum'u.
+
+enum Role {
+  viewer
+  member
+  admin
+  owner
+
+  @@map("role")
+}
+
+enum IssueStatus {
+  backlog
+  todo
+  in_progress
+  in_review
+  done
+
+  @@map("issue_status")
+}
+
+enum IssuePriority {
+  none
+  low
+  medium
+  high
+  urgent
+
+  @@map("issue_priority")
+}
+
+enum ActivityType {
+  issue_created
+  status_changed
+  assignee_changed
+  priority_changed
+  commit_closed
+  commit_mentioned
+  pr_opened
+  pr_merged
+  pr_closed
+
+  @@map("activity_type")
+}
+
+enum NotificationType {
+  mention
+
+  @@map("notification_type")
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  // Sadece GitHub ile kayıt olanlarda şifre yok.
+  passwordHash String?  @map("password_hash")
+  name         String
+  username     String   @unique
+  avatarUrl    String?  @map("avatar_url")
+  // GitHub ID'leri büyüyor (repo ID'leri 2^31'e yaklaştı); hepsi için BigInt.
+  githubId     BigInt?  @unique @map("github_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  memberships       Membership[]
+  invitesCreated    Invite[]
+  issuesAssigned    Issue[]        @relation("IssueAssignee")
+  issuesCreated     Issue[]        @relation("IssueCreator")
+  comments          Comment[]
+  activities        Activity[]
+  notifications     Notification[] @relation("NotificationRecipient")
+  notificationsSent Notification[] @relation("NotificationActor")
+
+  @@map("users")
+}
+
+model Workspace {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+
+  memberships   Membership[]
+  invites       Invite[]
+  projects      Project[]
+  installations GithubInstallation[]
+
+  @@map("workspaces")
+}
+
+model Membership {
+  userId      String   @map("user_id") @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  role        Role
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user      User      @relation(fields: [userId], references: [id])
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@id([userId, workspaceId])
+  // "Bu çalışma alanının üyeleri" sorgusu için (PK user_id ile başlıyor).
+  @@index([workspaceId])
+  @@map("memberships")
+}
+
+model Invite {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @map("workspace_id") @db.Uuid
+  // Token'ın kendisi değil SHA-256 hash'i: veritabanı sızsa da davet linki üretilemez.
+  tokenHash   String    @unique @map("token_hash")
+  role        Role
+  createdById String    @map("created_by") @db.Uuid
+  expiresAt   DateTime  @map("expires_at")
+  usedAt      DateTime? @map("used_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User      @relation(fields: [createdById], references: [id])
+
+  @@index([workspaceId])
+  @@map("invites")
+}
+
+model Project {
+  id           String   @id @default(uuid()) @db.Uuid
+  workspaceId  String   @map("workspace_id") @db.Uuid
+  name         String
+  // Görev anahtarı öneki (ör. WEB → WEB-12). Oluşturulduktan sonra değişmez.
+  key          String
+  // Son verilen görev numarası; UPDATE ... RETURNING ile atomik artırılır.
+  issueCounter Int      @default(0) @map("issue_counter")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issues    Issue[]
+  labels    Label[]
+  repos     ProjectRepo[]
+
+  @@unique([workspaceId, key])
+  @@map("projects")
+}
+
+model Issue {
+  id          String        @id @default(uuid()) @db.Uuid
+  projectId   String        @map("project_id") @db.Uuid
+  number      Int
+  title       String
+  // Markdown.
+  description String?
+  status      IssueStatus   @default(backlog)
+  priority    IssuePriority @default(none)
+  assigneeId  String?       @map("assignee_id") @db.Uuid
+  // Fractional indexing anahtarı. Migration SQL'inde COLLATE "C" (Prisma şemada yazılamıyor).
+  rank        String
+  createdById String        @map("created_by") @db.Uuid
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+  closedAt    DateTime?     @map("closed_at")
+
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assignee      User?          @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdBy     User           @relation("IssueCreator", fields: [createdById], references: [id])
+  labels        IssueLabel[]
+  comments      Comment[]
+  activities    Activity[]
+  notifications Notification[]
+
+  @@unique([projectId, number])
+  // Pano sorgusu: bir projenin görevleri status + rank sırasıyla.
+  @@index([projectId, status, rank])
+  @@map("issues")
+}
+
+model Label {
+  id        String @id @default(uuid()) @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  name      String
+  color     String
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issues  IssueLabel[]
+
+  @@unique([projectId, name])
+  @@map("labels")
+}
+
+model IssueLabel {
+  issueId String @map("issue_id") @db.Uuid
+  labelId String @map("label_id") @db.Uuid
+
+  issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  label Label @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([issueId, labelId])
+  @@index([labelId])
+  @@map("issue_labels")
+}
+
+model Comment {
+  id        String    @id @default(uuid()) @db.Uuid
+  issueId   String    @map("issue_id") @db.Uuid
+  authorId  String    @map("author_id") @db.Uuid
+  // Markdown.
+  body      String
+  createdAt DateTime  @default(now()) @map("created_at")
+  editedAt  DateTime? @map("edited_at")
+
+  issue  Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  author User  @relation(fields: [authorId], references: [id])
+
+  @@index([issueId, createdAt])
+  @@map("comments")
+}
+
+model Activity {
+  id        String       @id @default(uuid()) @db.Uuid
+  issueId   String       @map("issue_id") @db.Uuid
+  // null = olayı GitHub üretti (commit, PR).
+  actorId   String?      @map("actor_id") @db.Uuid
+  type      ActivityType
+  payload   Json
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([issueId, createdAt])
+  @@map("activities")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  issueId   String           @map("issue_id") @db.Uuid
+  actorId   String           @map("actor_id") @db.Uuid
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user  User  @relation("NotificationRecipient", fields: [userId], references: [id])
+  issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  actor User  @relation("NotificationActor", fields: [actorId], references: [id])
+
+  // Bildirim listesi: bir kullanıcının bildirimleri yeniden eskiye.
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model GithubInstallation {
+  id             String   @id @default(uuid()) @db.Uuid
+  workspaceId    String   @map("workspace_id") @db.Uuid
+  // GitHub'ın verdiği kurulum ID'si.
+  installationId BigInt   @unique @map("installation_id")
+  accountLogin   String   @map("account_login")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  repos     ProjectRepo[]
+
+  @@index([workspaceId])
+  @@map("github_installations")
+}
+
+model ProjectRepo {
+  id             String   @id @default(uuid()) @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  // github_installations.id'ye bağlı; kurulum silinince bağlı repolar da silinir.
+  installationId String   @map("installation_id") @db.Uuid
+  // Repo adı değişebilir, ID değişmez: webhook'taki repository.id ile eşleştirilir.
+  githubRepoId   BigInt   @map("github_repo_id")
+  repoFullName   String   @map("repo_full_name")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  project      Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  installation GithubInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, githubRepoId])
+  // Webhook: repository.id → bağlı projeler.
+  @@index([githubRepoId])
+  @@map("project_repos")
+}
+
+// Webhook tekrar koruması: aynı X-GitHub-Delivery ikinci kez işlenmez.
+model GithubDelivery {
+  deliveryId String   @id @map("delivery_id")
+  event      String
+  receivedAt DateTime @default(now()) @map("received_at")
+
+  @@map("github_deliveries")
+}
