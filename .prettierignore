@@ -1,0 +1,2 @@
+# .gitignore'daki her şey (CLAUDE.md, .claude/, node_modules...) Prettier tarafından zaten yok sayılır.
+pnpm-lock.yaml

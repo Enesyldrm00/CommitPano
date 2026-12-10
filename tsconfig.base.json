@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  // Tüm paketlerin ortak ayarları. module, target, lib ve types ortama göre
+  // (Node API / tarayıcı) değiştiği için her paketin kendi tsconfig.json'ında.
+  "compilerOptions": {
+    // TS 6'da zaten varsayılan; açıkça yazıyoruz ki niyet belli olsun.
+    "strict": true,
+    // arr[0] ve obj[key] tipine "| undefined" ekler; kontrolsüz erişimi yakalar.
+    "noUncheckedIndexedAccess": true,
+    // tsx, Vitest ve Next.js dosyaları tek tek derler; buna uygun olmayan kodu engeller.
+    "isolatedModules": true,
+    // node_modules içindeki .d.ts dosyalarını kontrol etme (hız için).
+    "skipLibCheck": true
+  }
+}

@@ -1,0 +1,27 @@
+# Yerel yapay zekâ çalışma dosyaları (commitlenmez)
+CLAUDE.md
+docs/ROADMAP.md
+.claude/
+
+# Bağımlılıklar
+node_modules/
+
+# Derleme çıktıları
+dist/
+.next/
+
+# Test çıktıları
+coverage/
+playwright-report/
+test-results/
+
+# Ortam değişkenleri (sırlar); sadece örnek dosya repoya girer
+.env
+.env.*
+!.env.example
+# Özel anahtarlar (ör. GitHub App'in indirilen .pem dosyası)
+secrets/
+*.pem
+
+# Loglar
+*.log

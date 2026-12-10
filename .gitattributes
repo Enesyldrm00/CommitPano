@@ -1,0 +1,3 @@
+# Metin dosyaları repoda ve çalışma dizininde her zaman LF satır sonuyla.
+# (Windows'taki core.autocrlf=true dosyaları CRLF'e çevirip Prettier kontrolünü bozmasın.)
+* text=auto eol=lf
