@@ -2,10 +2,13 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
+import { authRouter } from "./auth.js";
 import { config } from "./config.js";
 import { errorHandler, notFoundHandler } from "./errors.js";
 import { healthRouter } from "./health.js";
 import { logger } from "./logger.js";
+import { meRouter } from "./me.js";
+import { sessionMiddleware } from "./session.js";
 
 // Uygulamayı kurar ama dinlemeye başlamaz: testler (Supertest) bu fonksiyonu
 // çağırıp port açmadan istek atar. Dinleme server.ts'de.
@@ -20,7 +23,14 @@ export function createApp() {
   app.use(pinoHttp({ logger }));
   app.use(express.json());
 
+  // /healthz oturumdan önce: sağlık kontrolü çerez okumasın, oturum deposuna bağlı olmasın.
   app.use(healthRouter);
+
+  // Bundan sonraki her route'ta req.session var (çerez → Redis'teki oturum).
+  app.use(sessionMiddleware);
+
+  app.use(authRouter);
+  app.use(meRouter);
 
   // Sıra önemli: 404 tüm route'lardan sonra, hata işleyici en sonda.
   app.use(notFoundHandler);

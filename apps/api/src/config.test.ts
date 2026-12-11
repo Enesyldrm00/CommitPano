@@ -11,6 +11,7 @@ const valid = {
   WEB_ORIGIN: "http://localhost:3000",
   DATABASE_URL: "postgresql://u:p@localhost:5432/db",
   REDIS_URL: "redis://localhost:6379",
+  SESSION_SECRET: "a".repeat(32),
 };
 
 describe("ortam değişkeni şeması", () => {
@@ -46,6 +47,26 @@ describe("ortam değişkeni şeması", () => {
     ).toBe(false);
   });
 
+  it("32 karakterden kısa SESSION_SECRET'ı reddeder", () => {
+    expect(
+      envSchema.safeParse({ ...valid, SESSION_SECRET: "a".repeat(31) }).success,
+    ).toBe(false);
+    expect(envSchema.safeParse({ ...valid, SESSION_SECRET: "" }).success).toBe(
+      false,
+    );
+  });
+
+  it("COOKIE_DOMAIN boş ya da yoksa tanımsız, doluysa aynen kalır", () => {
+    expect(envSchema.parse(valid).COOKIE_DOMAIN).toBeUndefined();
+    expect(
+      envSchema.parse({ ...valid, COOKIE_DOMAIN: "" }).COOKIE_DOMAIN,
+    ).toBeUndefined();
+    expect(
+      envSchema.parse({ ...valid, COOKIE_DOMAIN: ".example.com" })
+        .COOKIE_DOMAIN,
+    ).toBe(".example.com");
+  });
+
   it("geçersiz PORT ve NODE_ENV'i reddeder", () => {
     expect(envSchema.safeParse({ ...valid, PORT: "abc" }).success).toBe(false);
     expect(envSchema.safeParse({ ...valid, PORT: "70000" }).success).toBe(
@@ -72,12 +93,16 @@ describe("env schema edge cases", () => {
   );
 
   // .env'de "DEGISKEN=" diye boş bırakılan değer boş string olarak gelir.
-  it.each(["API_URL", "WEB_ORIGIN", "DATABASE_URL", "REDIS_URL", "NODE_ENV"])(
-    "rejects empty string for %s",
-    (key) => {
-      expect(envSchema.safeParse({ ...valid, [key]: "" }).success).toBe(false);
-    },
-  );
+  it.each([
+    "API_URL",
+    "WEB_ORIGIN",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "NODE_ENV",
+    "SESSION_SECRET",
+  ])("rejects empty string for %s", (key) => {
+    expect(envSchema.safeParse({ ...valid, [key]: "" }).success).toBe(false);
+  });
 
   it("rejects a completely empty environment and reports every variable", () => {
     const result = envSchema.safeParse({});

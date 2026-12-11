@@ -1,4 +1,3 @@
-import { createApp } from "./app.js";
 import { config } from "./config.js";
 import { logger } from "./logger.js";
 import { redis } from "./redis.js";
@@ -7,6 +6,9 @@ import { redis } from "./redis.js";
 // (Prisma ilk sorguda kendisi bağlanır.)
 await redis.connect();
 
+// app.ts bağlantıdan sonra yüklenir: hız sınırı depoları oluşturulurken Redis'e
+// Lua betiği yükler; statik import'ta bu, bağlantıdan önce çalışıp hata loglardı.
+const { createApp } = await import("./app.js");
 const app = createApp();
 
 // Express 5: dinleme hatası (ör. port dolu, EADDRINUSE) callback'e ilk argüman olarak gelir.

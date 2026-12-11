@@ -25,6 +25,9 @@
 - `effect` paketi `pnpm-workspace.yaml` → `overrides` ile `^3.22.6`'ya zorlanıyor (GHSA-7589-6fvf-x4pw, Prisma CLI zinciri). Prisma düzeltilmiş sürüm çıkarınca override kaldırılmalı.
 - `logger.test.ts` pino'nun iç akışına `pino.symbols.streamSym` ile erişiyor (dokümante ama iç detay); pino yükseltmesinde ilk kırılacak test bu.
 - Log redact yolları tek seviye iç içeliği kapsıyor (`*.password`); `{ body: { user: { password } } }` gizlenmez. Faz 1'de auth gövdeleri ve token alanları için genişletilmeli.
+- Üretimde çerez `secure`: Express, Caddy arkasındaki isteği HTTPS saymazsa (`trust proxy` yoksa) express-session çerezi hiç yazmaz ve giriş sessizce çalışmaz. Faz 3'te `trust proxy` şart.
+- Hız sınırı IP'ye göre (`req.ip`). `trust proxy` yoksa üretimde herkes Caddy'nin IP'sinden geliyor görünür ve 10 istekten sonra **tüm kullanıcılar** 429 alır. Aynı Faz 3 maddesi.
+- Web'de `RequireAuth` (401 → `/login`, 5xx → "Tekrar dene") ve giriş/kayıt formları için bileşen testi yok; jsdom Faz 2'de geliyor. Oturumu açık kullanıcı `/login`/`/register`'a girerse formu görüyor (yönlendirme yok).
 - Sunucu kapanırken bağlantıları düzgün kapatma (graceful shutdown) yok; Faz 3'te Docker'a geçerken eklenecek.
 
 ## Kararlar
@@ -72,3 +75,31 @@ Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
 - **`WEB_ORIGIN` refine'ında önce `URL.canParse`:** Zod 4'te `refine`, önceki `z.url()` kontrolü başarısız olsa da çalışıyor; `new URL()` fırlatınca `safeParse` hata nesnesi yerine exception atıyordu ve değer yığın iziyle basılıyordu.
 - **CI action'ları commit SHA ile sabit (sürüm yorumda), `persist-credentials: false`:** Tag sonradan başka commit'e taşınabilir; SHA değişmez. Checkout token'ı diske yazılmıyor, sonraki adımlar onu göremez.
 - **Testler yerelde kök `.env`'e ihtiyaç duyuyor:** `vitest.config.ts` sadece `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`'i ayarlıyor; `TEST_DATABASE_URL`, `PORT`, `API_URL`, `WEB_ORIGIN` `.env`'den (CI'da iş akışının `env` bloğundan) geliyor.
+- **Oturumda sadece `userId`:** Ad, rol gibi bilgiler oturuma kopyalanmıyor, her istekte veritabanından okunuyor; kopya bayatlamaz (ör. üyelikten çıkarılan kişi eski rolüyle devam edemez).
+- **`resave: false`, `saveUninitialized: false`:** Değişmeyen oturum geri yazılmıyor (paralel isteklerde birbirini ezmesin); giriş yapmamış ziyaretçiye çerez ve Redis kaydı açılmıyor.
+- **Oturum 7 gün, `rolling` kapalı:** Süre giriş anından sayılıyor; kullanıcı aktif olsa da en geç 7 günde yeniden giriş ister. connect-redis TTL'i çerezin bitiş tarihinden alıyor, ikisi aynı anda bitiyor.
+- **Çerez adı `cp.sid`:** Varsayılan `connect.sid` kullanılan kütüphaneyi ele veriyor.
+- **`/healthz` oturum ara katmanından önce:** Sağlık kontrolü çerez okumuyor, oturum deposuna bağımlı değil.
+- **Testlerde sabit `SESSION_SECRET`:** `vitest.config.ts` test sırrını kendisi veriyor; `.env`'deki gerçek sır testlere girmiyor, CI'da ek ayar gerekmiyor.
+- **Şifre hash'i `@node-rs/argon2` (`argon2` değil):** Rust tabanlı, hazır derlenmiş; kurulum betiği yok (pnpm 12'de `allowBuilds` gerekmiyor). Varsayılanı argon2id, m=19 MiB, t=2, p=1 (OWASP'ın önerdiği asgari ayar). Node'un `crypto.argon2`'si hash'i PHC biçiminde (`$argon2id$v=19$...`) üretmiyor; tuz ve parametreleri saklamayı elle yazmak gerekirdi.
+- **Şifre en fazla 256 karakter:** argon2 her uzunluğu hash'liyor; dev bir "şifre" ile CPU harcatılmasın.
+- **E-posta kırpılıp küçük harfe çevriliyor:** `Ayse@x.com` ve `ayse@x.com` iki ayrı hesap açamasın.
+- **Yanıtlarda kullanıcı `publicUserSelect` ile seçiliyor:** `passwordHash` select'te yok, veritabanından hiç okunmuyor; bir uçta unutulup yanıta sızması mümkün değil.
+- **Kayıtta yarış durumu unique kısıtına bırakılıyor:** Önce e-posta kontrolü (dostça 409), ama iki paralel istek kontrolü birlikte geçebilir; `P2002` gelince e-posta alındıysa 409, sadece kullanıcı adı çakıştıysa yeni adla en fazla 3 deneme. Testle doğrulanıyor (5 paralel kayıt).
+- **Kullanıcı adı 3 karakterden kısa kalırsa `user`:** `PATCH /me`'deki `^[a-z0-9_-]{3,30}$` kuralına uysun; `user2`, `user3`... diye devam eder. Türkçe karakterler atılıyor (ör. `gülşen` → `glen`), kullanıcı ayarlardan değiştirebilir.
+- **CSRF:** Durum değiştiren uçlar sadece JSON gövde kabul ediyor; başka sitenin HTML formu `application/json` gönderemez (gönderirse CORS ön kontrolüne takılır), form gövdesi ayrıştırılmadığı için doğrulama 400 döner. `SameSite=Lax` ile birlikte iki katman.
+- **Girişte kullanıcı yoksa da sahte bir hash doğrulanıyor:** Aynı hata mesajı tek başına yetmez; "e-posta yok" yanıtı argon2 atlandığı için belirgin şekilde hızlı dönseydi, kayıtlı e-postalar yanıt süresinden bulunabilirdi (timing attack).
+- **Girişte şifre uzunluk kuralı yok (sadece 1–256):** Kural ileride değişirse eski şifreler "geçersiz istek" değil "yanlış şifre" alır; ayrıca kural, kullanıcı olup olmadığından bağımsız bilgi verir.
+- **`POST /auth/logout` oturum yokken de 204:** Çıkış idempotent; istemci sonuçtan emin olmak için tekrar çağırabilir.
+- **`/me`'de oturumdaki kullanıcı veritabanında yoksa oturum siliniyor, 401:** Hesap silinince açık oturumlar kendiliğinden geçersizleşiyor.
+- **`PATCH /me` kullanıcı adı çakışmasını sadece unique kısıtıyla yakalıyor:** Ayrı bir "var mı?" sorgusu yarış durumuna açık olurdu ve gereksiz.
+- **`isUniqueViolation` `db.ts`'de:** Prisma'ya özgü hata kodu (P2002) tek yerde.
+- **Hız sınırı `express-rate-limit` + `rate-limit-redis`:** Sayaçlar Redis'te; API yeniden başlayınca sıfırlanmıyor, birden çok kopya aynı sayacı görüyor. Giriş ve kayıt ayrı sayılıyor (`rl:login:`, `rl:register:`). Başarılı istekler de sayılıyor: "başarılı girişte sıfırla" saldırganın kendi hesabıyla sayacı sıfırlamasına açık olurdu. 429 da tek tip hata formatında.
+- **`server.ts`, `app.ts`'i Redis bağlantısından sonra dinamik import ediyor:** Hız sınırı deposu oluşturulurken Redis'e Lua betiği yüklüyor; bağlantıdan önce çalışınca açılışta yanıltıcı hata logu basıyordu (ilk istekte kendini toparlıyordu).
+- **Zod hata mesajları Türkçe (`z.config(z.locales.tr())`, `validate.ts`):** `details[].message` formda alanın altında gösteriliyor.
+- **Web'de oturum koruması istemci tarafında (`RequireAuth`):** Oturum çerezi API'nin alan adında; Next sunucusunun her sayfada API'ye çerezi iletip `/me` sorması (Vercel → VPS) ek gecikme ve karmaşıklık. Asıl koruma API'de, her uç oturumu kendisi kontrol ediyor; web sadece kullanıcıyı doğru ekrana yönlendiriyor. `/me` 401 → `/login`; ağ/5xx hatasında girişe atmıyor, "Tekrar dene" gösteriyor.
+- **Route grupları `(app)` ve `(auth)`:** URL'i değiştirmeden iki ayrı layout; giriş/kayıt sayfalarında üst bar ve kenar çubuğu yok.
+- **Giriş/kayıt sonrası `/me` tekrar çekilmiyor:** Yanıttaki kullanıcı `setQueryData` ile önbelleğe yazılıyor. Çıkışta `queryClient.clear()`: önceki kullanıcının verisi sonraki girişe kalmasın.
+- **Girişten sonra hep `/`'a gidiliyor (`?next=` yok):** Dönüş adresi parametresi açık yönlendirme (open redirect) açığına kapı; gerekince sadece `/` ile başlayan iç yollar kabul edilerek eklenir.
+- **Web Vitest'te `resolve.tsconfigPaths: true`:** Vite 8'in yerleşik özelliği; `@/` takma adları için eklenti gerekmiyor.
+- **Kayıt ucu kayıtlı e-postaya 409 dönüyor (e-posta numaralandırma bilerek kabul):** ROADMAP böyle istiyor; kullanıcıya "bu e-posta kayıtlı, giriş yap" demek gerekiyor. Girişteki süre eşitlemesi giriş ucunu korur, kayıt ucu ise hız sınırıyla (15 dakikada 10) yavaşlatılıyor. Tam kapatmak e-posta doğrulaması ister ("kayıt linki gönderdik"), kapsam dışı.

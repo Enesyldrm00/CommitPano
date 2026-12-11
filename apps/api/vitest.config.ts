@@ -25,6 +25,9 @@ const testEnv = {
   NODE_ENV: "test",
   DATABASE_URL: testDatabaseUrl,
   REDIS_URL: redisUrl.toString(),
+  // Testler .env'deki gerçek sırrı kullanmasın; CI'da da .env yok.
+  SESSION_SECRET: "test-only-session-secret-not-used-anywhere-else",
+  COOKIE_DOMAIN: "",
 };
 
 // globalSetup ana süreçte çalışır ve test.env'i görmez; ona da aynı değerleri ver.

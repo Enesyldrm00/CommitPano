@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { UserMenu } from "@/components/user-menu";
 
 export function TopBar() {
   return (
@@ -7,7 +8,10 @@ export function TopBar() {
       <Link href="/" className="font-semibold">
         CommitPano
       </Link>
-      <ThemeToggle />
+      <div className="flex items-center gap-1">
+        <ThemeToggle />
+        <UserMenu />
+      </div>
     </header>
   );
 }

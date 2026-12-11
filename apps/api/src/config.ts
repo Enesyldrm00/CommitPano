@@ -20,6 +20,14 @@ export const envSchema = z.object({
     }),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+  // Oturum çerezini imzalar; kısa/tahmin edilebilir bir sırla çerez sahtelenebilir.
+  SESSION_SECRET: z.string().min(32),
+  // Üretimde ".<alanadi>" (app. ve api. alt alan adları çerezi paylaşsın).
+  // Yerelde .env'de boş bırakılır ("COOKIE_DOMAIN="); boş string → tanımsız.
+  COOKIE_DOMAIN: z
+    .string()
+    .optional()
+    .transform((value) => value || undefined),
 });
 
 export type Config = z.infer<typeof envSchema>;

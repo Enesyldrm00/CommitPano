@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
 import { Providers } from "@/components/providers";
-import { Sidebar } from "@/components/sidebar";
-import { TopBar } from "@/components/top-bar";
 import { cn } from "@/lib/utils";
 import "./globals.css";
 
@@ -28,13 +26,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
     >
       <body className="flex min-h-screen flex-col">
-        <Providers>
-          <TopBar />
-          <div className="flex flex-1">
-            <Sidebar />
-            <main className="flex-1 p-6">{children}</main>
-          </div>
-        </Providers>
+        {/* Sayfa düzeni route grubunda: (app) korumalı, (auth) giriş/kayıt. */}
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

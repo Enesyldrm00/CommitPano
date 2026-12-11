@@ -1,6 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { config } from "./config.js";
-import { PrismaClient } from "./generated/prisma/client.js";
+import { Prisma, PrismaClient } from "./generated/prisma/client.js";
 
 // Uygulamanın tek Prisma istemcisi. Her import aynı örneği alır; ayrı örnekler
 // ayrı bağlantı havuzları açıp veritabanının bağlantı sınırını doldururdu.
@@ -13,3 +13,10 @@ export const prisma = new PrismaClient({
     connectionTimeoutMillis: 5_000,
   }),
 });
+
+// Unique kısıtı ihlali (aynı e-posta, aynı kullanıcı adı...). Prisma bunu P2002 koduyla bildirir.
+export function isUniqueViolation(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002"
+  );
+}

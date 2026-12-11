@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { HttpError } from "./errors.js";
 
+// Doğrulama mesajları (details[].message) arayüzde gösteriliyor: Türkçe olsun.
+z.config(z.locales.tr());
+
 // req.body, req.query ya da req.params'ı şemaya göre doğrular ve tipli sonucu döner.
 // Geçersizse 400 VALIDATION_ERROR fırlatır; hangi alanın neden hatalı olduğu details'te.
 // Kullanım: const body = parse(createIssueSchema, req.body);
