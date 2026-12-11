@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { hasRole, type Role } from "@commitpano/shared";
 import { Router } from "express";
 import { z } from "zod";
 import { loadMembership, notFound, requireRole } from "./access.js";
@@ -80,6 +81,7 @@ invitesRouter.post(
         id: true,
         workspaceId: true,
         role: true,
+        createdById: true,
         usedAt: true,
         expiresAt: true,
       },
@@ -90,6 +92,19 @@ invitesRouter.post(
     try {
       // Üyelik ve "kullanıldı" işareti aynı transaction'da: biri olmazsa ikisi de olmaz.
       await prisma.$transaction(async (tx) => {
+        // Daveti oluşturan hâlâ admin+ olmalı: çıkarılan ya da rolü düşürülen biri
+        // önceden aldığı linkle başka bir hesaptan geri giremesin. FOR SHARE: aynı anda
+        // çalışan çıkarma/rol değişikliği ya önce biter (burada görülür) ya da bu
+        // transaction'ın bitmesini bekler.
+        const [creator] = await tx.$queryRaw<{ role: Role }[]>`
+          SELECT role FROM memberships
+          WHERE workspace_id = ${invite.workspaceId}::uuid
+            AND user_id = ${invite.createdById}::uuid
+          FOR SHARE`;
+        if (!creator || !hasRole(creator.role, "admin")) {
+          throw new HttpError(410, "GONE", "Bu davet artık geçerli değil");
+        }
+
         await tx.membership.create({
           data: { workspaceId: invite.workspaceId, userId, role: invite.role },
         });

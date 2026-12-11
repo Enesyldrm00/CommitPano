@@ -449,3 +449,85 @@ describe("invite acceptance: edge cases", () => {
     expect(await prisma.membership.count({ where: { workspaceId } })).toBe(2);
   });
 });
+
+describe("invite acceptance: creator must still be admin+", () => {
+  // Ayşe (owner) Mehmet'i admin yapar, Mehmet davet oluşturur; sonra Mehmet'in
+  // yetkisi gider. Davet artık kabul edilmemeli ve harcanmamalı.
+  async function mehmetsInvite(): Promise<{ mehmet: TestUser; token: string }> {
+    const mehmet = await signUp(app, "Mehmet");
+    await addMember(mehmet, "admin");
+    const res = await createInvite(mehmet, "admin");
+    const token = (res.body.invite.url as string).split("/invite/")[1]!;
+    return { mehmet, token };
+  }
+
+  async function expectRefused(token: string) {
+    const zeynep = await signUp(app, "Zeynep");
+
+    const res = await accept(zeynep, token);
+
+    expect(res.status).toBe(410);
+    expect(
+      await prisma.membership.findUnique({
+        where: { userId_workspaceId: { userId: zeynep.id, workspaceId } },
+      }),
+    ).toBeNull();
+    const invite = await prisma.invite.findFirstOrThrow({
+      where: { tokenHash: createHash("sha256").update(token).digest("hex") },
+    });
+    expect(invite.usedAt).toBeNull();
+  }
+
+  it("creator removed from the workspace → 410, no membership, invite not used", async () => {
+    const { mehmet, token } = await mehmetsInvite();
+    await prisma.membership.delete({
+      where: { userId_workspaceId: { userId: mehmet.id, workspaceId } },
+    });
+
+    await expectRefused(token);
+  });
+
+  it("creator demoted to member → 410", async () => {
+    const { mehmet, token } = await mehmetsInvite();
+    await prisma.membership.update({
+      where: { userId_workspaceId: { userId: mehmet.id, workspaceId } },
+      data: { role: "member" },
+    });
+
+    await expectRefused(token);
+  });
+
+  it("creator promoted to owner → invite still works", async () => {
+    const { mehmet, token } = await mehmetsInvite();
+    await prisma.membership.update({
+      where: { userId_workspaceId: { userId: mehmet.id, workspaceId } },
+      data: { role: "owner" },
+    });
+    const zeynep = await signUp(app, "Zeynep");
+
+    const res = await accept(zeynep, token);
+
+    expect(res.status).toBe(200);
+    expect(res.body.workspace.role).toBe("admin");
+  });
+
+  it("creator removed via the API in parallel with acceptance: never joins after the removal is visible", async () => {
+    const { mehmet, token } = await mehmetsInvite();
+    const zeynep = await signUp(app, "Zeynep");
+
+    const [removed, accepted] = await Promise.all([
+      request(app)
+        .delete(`/workspaces/${workspaceId}/members/${mehmet.id}`)
+        .set("Cookie", ayse.cookie),
+      accept(zeynep, token),
+    ]);
+
+    expect(removed.status).toBe(204);
+    // Sıra kilide bağlı: kabul önce biterse 200, çıkarma önce biterse 410.
+    expect([200, 410]).toContain(accepted.status);
+    const joined = await prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId: zeynep.id, workspaceId } },
+    });
+    expect(joined !== null).toBe(accepted.status === 200);
+  });
+});
