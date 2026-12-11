@@ -22,6 +22,9 @@ export const envSchema = z.object({
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   // Oturum çerezini imzalar; kısa/tahmin edilebilir bir sırla çerez sahtelenebilir.
   SESSION_SECRET: z.string().min(32),
+  // GitHub ile giriş (OAuth App). Secret token almak için kullanılır, loglanmaz.
+  GITHUB_OAUTH_CLIENT_ID: z.string().min(1),
+  GITHUB_OAUTH_CLIENT_SECRET: z.string().min(1),
   // Üretimde ".<alanadi>" (app. ve api. alt alan adları çerezi paylaşsın).
   // Yerelde .env'de boş bırakılır ("COOKIE_DOMAIN="); boş string → tanımsız.
   COOKIE_DOMAIN: z

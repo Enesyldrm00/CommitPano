@@ -12,6 +12,8 @@ const valid = {
   DATABASE_URL: "postgresql://u:p@localhost:5432/db",
   REDIS_URL: "redis://localhost:6379",
   SESSION_SECRET: "a".repeat(32),
+  GITHUB_OAUTH_CLIENT_ID: "client-id",
+  GITHUB_OAUTH_CLIENT_SECRET: "client-secret",
 };
 
 describe("ortam değişkeni şeması", () => {
@@ -100,6 +102,8 @@ describe("env schema edge cases", () => {
     "REDIS_URL",
     "NODE_ENV",
     "SESSION_SECRET",
+    "GITHUB_OAUTH_CLIENT_ID",
+    "GITHUB_OAUTH_CLIENT_SECRET",
   ])("rejects empty string for %s", (key) => {
     expect(envSchema.safeParse({ ...valid, [key]: "" }).success).toBe(false);
   });

@@ -20,18 +20,20 @@ function register(body: object) {
 
 describe("usernameBase", () => {
   it.each([
-    ["ayse@example.com", "ayse"],
-    ["Ayse.Yilmaz+test@example.com", "ayseyilmaztest"],
-    ["dev_ops-1@example.com", "dev_ops-1"],
+    ["ayse", "ayse"],
+    ["Ayse.Yilmaz+test", "ayseyilmaztest"],
+    ["dev_ops-1", "dev_ops-1"],
     // Türkçe karakterler [a-z] dışında: atılır ("kr" kalır, kısa → "user").
-    ["şükrü@example.com", "user"],
-    ["gülşen@example.com", "glen"],
-    ["a@example.com", "user"],
-    ["ab@example.com", "user"],
-    ["...@example.com", "user"],
-    [`${"x".repeat(40)}@example.com`, "x".repeat(30)],
-  ])("%s → %s", (email, expected) => {
-    expect(usernameBase(email)).toBe(expected);
+    ["şükrü", "user"],
+    ["gülşen", "glen"],
+    ["a", "user"],
+    ["ab", "user"],
+    ["...", "user"],
+    [`${"x".repeat(40)}`, "x".repeat(30)],
+    // GitHub login'leri: harf, rakam, tire.
+    ["Octo-Cat", "octo-cat"],
+  ])("%s → %s", (source, expected) => {
+    expect(usernameBase(source)).toBe(expected);
   });
 });
 
@@ -48,6 +50,7 @@ describe("POST /auth/register", () => {
         username: "ayse",
         avatarUrl: null,
         createdAt: expect.any(String),
+        githubLinked: false,
       },
     });
     expect(JSON.stringify(res.body)).not.toMatch(/password|argon2/i);
@@ -232,7 +235,15 @@ describe("POST /auth/login", () => {
       username: "ayse",
     });
     expect(Object.keys(res.body.user as object).sort()).toEqual(
-      ["avatarUrl", "createdAt", "email", "id", "name", "username"].sort(),
+      [
+        "avatarUrl",
+        "createdAt",
+        "email",
+        "githubLinked",
+        "id",
+        "name",
+        "username",
+      ].sort(),
     );
     expect(JSON.stringify(res.body)).not.toMatch(/password|argon2/i);
     const me = await request(app).get("/me").set("Cookie", cookieOf(res));

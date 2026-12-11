@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ApiError } from "./api";
-import { fieldErrors, isUnauthorized } from "./auth";
+import { ApiError, apiUrl } from "./api";
+import { fieldErrors, githubErrorMessage, isUnauthorized } from "./auth";
 import { formText } from "./utils";
 
 describe("fieldErrors", () => {
@@ -54,5 +54,35 @@ describe("formText", () => {
     expect(formText(form, "email")).toBe("ayse@example.com");
     expect(formText(form, "yok")).toBe("");
     expect(formText(form, "avatar")).toBe("");
+  });
+});
+
+describe("githubErrorMessage", () => {
+  it.each([
+    "github_denied",
+    "github_failed",
+    "github_no_email",
+    "github_email_exists",
+    "github_already_linked",
+  ])("%s için mesaj döner", (code) => {
+    expect(githubErrorMessage(code)).toEqual(expect.any(String));
+  });
+
+  // URL'e elle yazılan metin ekrana basılmasın (sahte mesaj gösterme / phishing).
+  it.each([
+    null,
+    "",
+    "<script>alert(1)</script>",
+    "Şifreni şu adrese gönder",
+    "toString",
+    "__proto__",
+  ])("bilinmeyen kod %j → null", (code) => {
+    expect(githubErrorMessage(code)).toBeNull();
+  });
+});
+
+describe("apiUrl", () => {
+  it("API adresinin önüne ekler", () => {
+    expect(apiUrl("/auth/github")).toBe("http://api.test/auth/github");
   });
 });

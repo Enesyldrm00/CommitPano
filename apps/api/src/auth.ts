@@ -19,7 +19,17 @@ export const publicUserSelect = {
   username: true,
   avatarUrl: true,
   createdAt: true,
+  githubId: true,
 } satisfies Prisma.UserSelect;
+
+// Yanıta giden kullanıcı: GitHub ID'si yerine sadece "bağlı mı". (ID'yi istemcinin
+// bilmesine gerek yok; ayrıca BigInt JSON.stringify'da hata verir.)
+export function toPublicUser({
+  githubId,
+  ...user
+}: Prisma.UserGetPayload<{ select: typeof publicUserSelect }>) {
+  return { ...user, githubLinked: githubId !== null };
+}
 
 // Aynı adres farklı yazımla iki hesap açamasın: boşluk atılır, küçük harfe çevrilir.
 const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -38,16 +48,19 @@ const loginSchema = z.object({
   password: z.string().min(1).max(256),
 });
 
-// Kullanıcı adı adayı: e-postanın @ öncesi, küçük harf, sadece [a-z0-9_-], en fazla 30.
-// 3 karakterden kısa kalırsa (ör. "a@x.com") "user". PATCH /me'deki kuralla aynı biçim.
-export function usernameBase(email: string): string {
-  const local = email.slice(0, email.lastIndexOf("@")).toLowerCase();
-  const cleaned = local.replace(/[^a-z0-9_-]/g, "").slice(0, 30);
+// Kullanıcı adı adayı: verilen metin (e-postanın @ öncesi ya da GitHub login'i),
+// küçük harf, sadece [a-z0-9_-], en fazla 30. 3 karakterden kısa kalırsa "user".
+// PATCH /me'deki kuralla (^[a-z0-9_-]{3,30}$) aynı biçim.
+export function usernameBase(source: string): string {
+  const cleaned = source
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 30);
   return cleaned.length >= 3 ? cleaned : "user";
 }
 
 // Boşta olan ilk ad: base, base2, base3... (30 karakteri aşmasın diye base kırpılır).
-async function availableUsername(base: string): Promise<string> {
+export async function availableUsername(base: string): Promise<string> {
   // Ek gelince base kırpılabiliyor (30 sınırı): "xxx…x2" tam base ile başlamaz.
   // Ek en fazla 5 hane olacağından ilk 25 karakterle aramak tüm adayları kapsar.
   const taken = await prisma.user.findMany({
@@ -83,12 +96,14 @@ authRouter.post("/auth/register", registerRateLimit, async (req, res) => {
           email,
           passwordHash,
           name,
-          username: await availableUsername(usernameBase(email)),
+          username: await availableUsername(
+            usernameBase(email.slice(0, email.lastIndexOf("@"))),
+          ),
         },
         select: publicUserSelect,
       });
       await logIn(req, user.id);
-      res.status(201).json({ user });
+      res.status(201).json({ user: toPublicUser(user) });
       return;
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
@@ -121,8 +136,8 @@ authRouter.post("/auth/login", loginRateLimit, async (req, res) => {
 
   await logIn(req, user.id);
   // Hash yanıta girmesin: nesneden ayırıp geri kalanını dön.
-  const { passwordHash: _hash, ...publicUser } = user;
-  res.json({ user: publicUser });
+  const { passwordHash: _hash, ...rest } = user;
+  res.json({ user: toPublicUser(rest) });
 });
 
 // Oturum yoksa da 204: çıkış zaten istenen sonuç.

@@ -41,3 +41,5 @@ export const registerRateLimit = createRateLimit(
   FIFTEEN_MINUTES,
 );
 export const loginRateLimit = createRateLimit("login", 10, FIFTEEN_MINUTES);
+// GitHub akışını başlatmak oturum açıyor; Redis'i şişirmek için betikle çağrılmasın.
+export const githubRateLimit = createRateLimit("github", 20, FIFTEEN_MINUTES);

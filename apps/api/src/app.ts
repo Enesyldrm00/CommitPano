@@ -5,6 +5,7 @@ import { pinoHttp } from "pino-http";
 import { authRouter } from "./auth.js";
 import { config } from "./config.js";
 import { errorHandler, notFoundHandler } from "./errors.js";
+import { githubAuthRouter } from "./github-auth.js";
 import { healthRouter } from "./health.js";
 import { logger } from "./logger.js";
 import { meRouter } from "./me.js";
@@ -30,6 +31,7 @@ export function createApp() {
   app.use(sessionMiddleware);
 
   app.use(authRouter);
+  app.use(githubAuthRouter);
   app.use(meRouter);
 
   // Sıra önemli: 404 tüm route'lardan sonra, hata işleyici en sonda.

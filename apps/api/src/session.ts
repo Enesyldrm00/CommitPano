@@ -11,6 +11,9 @@ import { redis } from "./redis.js";
 declare module "express-session" {
   interface SessionData {
     userId: string;
+    // GitHub'a gidip dönüş arasında: CSRF için state, PKCE için verifier ve
+    // akışın amacı (giriş mi, mevcut hesaba bağlama mı). Tek kullanımlık.
+    githubOAuth: { state: string; verifier: string; mode: "login" | "link" };
   }
 }
 

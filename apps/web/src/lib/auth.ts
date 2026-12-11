@@ -9,6 +9,7 @@ export type User = {
   username: string;
   avatarUrl: string | null;
   createdAt: string;
+  githubLinked: boolean;
 };
 
 export const meQueryKey = ["me"] as const;
@@ -35,4 +36,21 @@ export function fieldErrors(error: unknown): Record<string, string> {
     result[detail.path] ??= detail.message;
   }
   return result;
+}
+
+// API'nin GitHub akışından dönerken URL'e koyduğu sabit hata kodları → kullanıcı mesajı.
+// Bilinmeyen kod (elle yazılmış URL) yok sayılır: URL'deki metin asla ekrana basılmaz.
+const GITHUB_ERRORS: Record<string, string> = {
+  github_denied: "GitHub erişim izni verilmedi.",
+  github_failed: "GitHub ile bağlantı kurulamadı, tekrar dene.",
+  github_no_email:
+    "GitHub hesabında doğrulanmış birincil e-posta yok; GitHub ayarlarından ekleyip tekrar dene.",
+  github_email_exists:
+    "Bu e-postayla kayıtlı bir hesap var. Şifrenle giriş yapıp ayarlardan GitHub hesabını bağla.",
+  github_already_linked: "Bu GitHub hesabı başka bir kullanıcıya bağlı.",
+};
+
+export function githubErrorMessage(code: string | null): string | null {
+  if (!code || !Object.hasOwn(GITHUB_ERRORS, code)) return null;
+  return GITHUB_ERRORS[code] ?? null;
 }

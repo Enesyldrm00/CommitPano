@@ -4,6 +4,13 @@
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
+// Tarayıcının API'ye doğrudan gideceği adresler (fetch değil, sayfa yönlendirmesi):
+// GitHub OAuth akışı API'de başlıyor.
+export function apiUrl(path: string): string {
+  if (!API_URL) throw new Error("NEXT_PUBLIC_API_URL tanımlı değil");
+  return `${API_URL}${path}`;
+}
+
 export type ApiErrorDetail = { path: string; message: string };
 
 export class ApiError extends Error {

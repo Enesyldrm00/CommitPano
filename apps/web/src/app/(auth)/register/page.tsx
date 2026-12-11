@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { FormEvent } from "react";
 import { FormField } from "@/components/form-field";
+import { GithubButton } from "@/components/github-button";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -87,6 +88,12 @@ export default function RegisterPage() {
           <Button type="submit" disabled={register.isPending}>
             {register.isPending ? "Hesap oluşturuluyor…" : "Kayıt ol"}
           </Button>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="h-px flex-1 bg-border" />
+            veya
+            <span className="h-px flex-1 bg-border" />
+          </div>
+          <GithubButton path="/auth/github">GitHub ile devam et</GithubButton>
           <p className="text-center text-sm text-muted-foreground">
             Zaten hesabın var mı?{" "}
             <Link href="/login" className="underline underline-offset-4">

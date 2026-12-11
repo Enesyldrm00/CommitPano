@@ -28,6 +28,9 @@ const testEnv = {
   // Testler .env'deki gerçek sırrı kullanmasın; CI'da da .env yok.
   SESSION_SECRET: "test-only-session-secret-not-used-anywhere-else",
   COOKIE_DOMAIN: "",
+  // GitHub API'si testlerde msw ile taklit ediliyor; gerçek uygulama bilgisi gerekmez.
+  GITHUB_OAUTH_CLIENT_ID: "test-client-id",
+  GITHUB_OAUTH_CLIENT_SECRET: "test-client-secret",
 };
 
 // globalSetup ana süreçte çalışır ve test.env'i görmez; ona da aynı değerleri ver.

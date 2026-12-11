@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { LogOut } from "lucide-react";
+import { LogOut, Settings } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
 import { useMe } from "@/lib/auth";
 
@@ -32,6 +33,14 @@ export function UserMenu() {
         </span>
       )}
       <span className="hidden sm:inline">{me.data.name}</span>
+      <Link
+        href="/settings"
+        className={buttonVariants({ variant: "ghost", size: "icon" })}
+        aria-label="Ayarlar"
+        title="Ayarlar"
+      >
+        <Settings />
+      </Link>
       <Button
         variant="ghost"
         size="icon"

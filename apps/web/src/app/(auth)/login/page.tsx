@@ -3,8 +3,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { FormEvent } from "react";
+import { Suspense, type FormEvent } from "react";
 import { FormField } from "@/components/form-field";
+import { GithubButton } from "@/components/github-button";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -14,7 +15,13 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { apiFetch } from "@/lib/api";
-import { fieldErrors, meQueryKey, type User } from "@/lib/auth";
+import { SearchParamAlert } from "@/components/search-param-alert";
+import {
+  fieldErrors,
+  githubErrorMessage,
+  meQueryKey,
+  type User,
+} from "@/lib/auth";
 import { formText } from "@/lib/utils";
 
 export default function LoginPage() {
@@ -53,6 +60,10 @@ export default function LoginPage() {
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+          {/* GitHub akışından hata koduyla dönüldüyse (ör. ?error=github_email_exists). */}
+          <Suspense fallback={null}>
+            <SearchParamAlert param="error" toMessage={githubErrorMessage} />
+          </Suspense>
           <FormField
             name="email"
             type="email"
@@ -78,6 +89,12 @@ export default function LoginPage() {
           <Button type="submit" disabled={login.isPending}>
             {login.isPending ? "Giriş yapılıyor…" : "Giriş yap"}
           </Button>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="h-px flex-1 bg-border" />
+            veya
+            <span className="h-px flex-1 bg-border" />
+          </div>
+          <GithubButton path="/auth/github">GitHub ile devam et</GithubButton>
           <p className="text-center text-sm text-muted-foreground">
             Hesabın yok mu?{" "}
             <Link href="/register" className="underline underline-offset-4">

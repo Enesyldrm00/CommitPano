@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import { Router } from "express";
 import { z } from "zod";
-import { publicUserSelect } from "./auth.js";
+import { publicUserSelect, toPublicUser } from "./auth.js";
 import { isUniqueViolation, prisma } from "./db.js";
 import { HttpError } from "./errors.js";
 import { logOut, requireAuth } from "./session.js";
@@ -35,7 +35,7 @@ async function sessionUserOrLogout(req: Request, res: Response) {
 
 meRouter.get("/me", requireAuth, async (req, res) => {
   const user = await sessionUserOrLogout(req, res);
-  res.json({ user });
+  res.json({ user: toPublicUser(user) });
 });
 
 meRouter.patch("/me", requireAuth, async (req, res) => {
@@ -48,7 +48,7 @@ meRouter.patch("/me", requireAuth, async (req, res) => {
       data: body,
       select: publicUserSelect,
     });
-    res.json({ user });
+    res.json({ user: toPublicUser(user) });
   } catch (err) {
     // Kullanıcı adı başkasında: unique kısıtı (kontrol + yazma arasında yarış da yok).
     if (isUniqueViolation(err)) {
