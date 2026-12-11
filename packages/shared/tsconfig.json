@@ -5,7 +5,9 @@
   // doğrudan kendileri derler. tsc sadece tip kontrolü için çalışır.
   "compilerOptions": {
     // En katı çözümleme: burada geçen kod hem Node API'de hem Next.js'te çalışır.
-    // Göreli importlarda .js uzantısı zorunlu (ör. "./ranking/index.js").
+    // Göreli importlarda uzantı zorunlu; .js değil .ts (ör. "./ranking/index.ts"):
+    // Next'in Turbopack'i workspace paketinde .js → .ts eşlemesi yapmıyor
+    // (allowImportingTsExtensions tsconfig.base.json'da).
     "module": "nodenext",
     "target": "es2024",
     "lib": ["es2024"],

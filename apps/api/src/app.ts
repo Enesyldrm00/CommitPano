@@ -7,9 +7,12 @@ import { config } from "./config.js";
 import { errorHandler, notFoundHandler } from "./errors.js";
 import { githubAuthRouter } from "./github-auth.js";
 import { healthRouter } from "./health.js";
+import { invitesRouter } from "./invites.js";
 import { logger } from "./logger.js";
 import { meRouter } from "./me.js";
+import { membersRouter } from "./members.js";
 import { sessionMiddleware } from "./session.js";
+import { workspacesRouter } from "./workspaces.js";
 
 // Uygulamayı kurar ama dinlemeye başlamaz: testler (Supertest) bu fonksiyonu
 // çağırıp port açmadan istek atar. Dinleme server.ts'de.
@@ -33,6 +36,9 @@ export function createApp() {
   app.use(authRouter);
   app.use(githubAuthRouter);
   app.use(meRouter);
+  app.use(workspacesRouter);
+  app.use(membersRouter);
+  app.use(invitesRouter);
 
   // Sıra önemli: 404 tüm route'lardan sonra, hata işleyici en sonda.
   app.use(notFoundHandler);

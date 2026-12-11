@@ -20,3 +20,10 @@ export function isUniqueViolation(err: unknown): boolean {
     err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002"
   );
 }
+
+// Yabancı anahtar ihlali: bağlanılan satır yok (ör. arada silinmiş). Prisma kodu P2003.
+export function isForeignKeyViolation(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2003"
+  );
+}

@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/card";
 import { apiFetch } from "@/lib/api";
 import { fieldErrors, meQueryKey, type User } from "@/lib/auth";
-import { formText } from "@/lib/utils";
+import { formText, safeNextPath } from "@/lib/utils";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -31,7 +31,14 @@ export default function RegisterPage() {
     onSuccess: ({ user }) => {
       // Kayıttan sonra API oturumu açtı; doğrudan uygulamaya geç.
       queryClient.setQueryData(meQueryKey, user);
-      router.replace("/");
+      // ?next= (ör. davet sayfası) varsa oraya; sadece sitenin içindeki bir yol.
+      // Arama parametresi olay anında okunuyor: render'da okumak Suspense isterdi.
+      router.replace(
+        safeNextPath(
+          new URLSearchParams(window.location.search).get("next"),
+          window.location.origin,
+        ),
+      );
     },
   });
 

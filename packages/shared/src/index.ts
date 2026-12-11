@@ -21,9 +21,8 @@ export const ISSUE_PRIORITIES = [
 ] as const;
 export type IssuePriority = (typeof ISSUE_PRIORITIES)[number];
 
-// Yetkiden en düşükten en yükseğe sıralı (viewer < member < admin < owner).
-export const ROLES = ["viewer", "member", "admin", "owner"] as const;
-export type Role = (typeof ROLES)[number];
+// Roller ve rol kuralları (ROADMAP Bölüm 6).
+export * from "./roles.ts";
 
 export const ACTIVITY_TYPES = [
   "issue_created",

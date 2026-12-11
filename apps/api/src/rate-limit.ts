@@ -43,3 +43,15 @@ export const registerRateLimit = createRateLimit(
 export const loginRateLimit = createRateLimit("login", 10, FIFTEEN_MINUTES);
 // GitHub akışını başlatmak oturum açıyor; Redis'i şişirmek için betikle çağrılmasın.
 export const githubRateLimit = createRateLimit("github", 20, FIFTEEN_MINUTES);
+// Davet oluşturma: toplu link üretmeyi yavaşlatır. Kabul: 32 baytlık token tahmin
+// edilemez ama yine de deneme yanılma (ve gereksiz DB sorgusu) sınırlı olsun.
+export const inviteCreateRateLimit = createRateLimit(
+  "invite-create",
+  20,
+  FIFTEEN_MINUTES,
+);
+export const inviteAcceptRateLimit = createRateLimit(
+  "invite-accept",
+  10,
+  FIFTEEN_MINUTES,
+);

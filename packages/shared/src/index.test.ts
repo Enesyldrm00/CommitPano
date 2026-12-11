@@ -5,7 +5,7 @@ import {
   ISSUE_STATUSES,
   NOTIFICATION_TYPES,
   ROLES,
-} from "./index.js";
+} from "./index.ts";
 
 describe("sabit değerler", () => {
   it("hiçbir listede tekrar eden değer yok", () => {

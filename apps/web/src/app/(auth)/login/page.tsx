@@ -22,7 +22,7 @@ import {
   meQueryKey,
   type User,
 } from "@/lib/auth";
-import { formText } from "@/lib/utils";
+import { formText, safeNextPath } from "@/lib/utils";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -37,7 +37,14 @@ export default function LoginPage() {
     onSuccess: ({ user }) => {
       // /me'yi tekrar çekmeye gerek yok: yanıt zaten kullanıcıyı içeriyor.
       queryClient.setQueryData(meQueryKey, user);
-      router.replace("/");
+      // ?next= (ör. davet sayfası) varsa oraya; sadece sitenin içindeki bir yol.
+      // Arama parametresi olay anında okunuyor: render'da okumak Suspense isterdi.
+      router.replace(
+        safeNextPath(
+          new URLSearchParams(window.location.search).get("next"),
+          window.location.origin,
+        ),
+      );
     },
   });
 

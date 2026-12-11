@@ -10,6 +10,10 @@
     // tsx, Vitest ve Next.js dosyaları tek tek derler; buna uygun olmayan kodu engeller.
     "isolatedModules": true,
     // node_modules içindeki .d.ts dosyalarını kontrol etme (hız için).
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // packages/shared göreli importlarda .ts uzantısı kullanıyor ("./roles.ts"):
+    // Turbopack, workspace paketindeki "./roles.js"i roles.ts'e çözmüyor. tsx, Vitest
+    // ve Node .ts'i doğrudan çözer. Sadece noEmit ile geçerli; tüm paketler noEmit.
+    "allowImportingTsExtensions": true
   }
 }

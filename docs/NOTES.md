@@ -30,6 +30,28 @@
 - Web'de `RequireAuth` (401 → `/login`, 5xx → "Tekrar dene") ve giriş/kayıt formları için bileşen testi yok; jsdom Faz 2'de geliyor. Oturumu açık kullanıcı `/login`/`/register`'a girerse formu görüyor (yönlendirme yok).
 - Sunucu kapanırken bağlantıları düzgün kapatma (graceful shutdown) yok; Faz 3'te Docker'a geçerken eklenecek.
 
+## Faz 1 — Kimlik ve çalışma alanları
+
+**Ne yapıldı**
+
+- **Oturum:** express-session + Redis (connect-redis), çerez `cp.sid` (`httpOnly`, `SameSite=Lax`, üretimde `secure`), girişte `regenerate`, çıkışta `destroy`. Oturumda sadece `userId`.
+- **E-posta/şifre:** kayıt, giriş, çıkış, `GET/PATCH /me`; argon2id; yanlış e-posta ve yanlış şifre aynı hata ve aynı süre; kayıt/girişte Redis'te tutulan hız sınırı.
+- **GitHub OAuth:** `state` + PKCE, sadece `user:email` izni, token saklanmıyor, otomatik hesap birleştirme yok, ayarlardan hesap bağlama (ADR-0002).
+- **Çalışma alanları:** CRUD (oluşturan owner), üyeler (rol değiştirme, çıkarma, ayrılma), davet linkleri (SHA-256 hash, 7 gün, tek kullanım).
+- **Yetki katmanı:** `loadMembership` (üye değil → 404) + `requireRole(min)` (→ 403). Rol kuralları `@commitpano/shared`'da saf fonksiyon (`hasRole`, `checkRoleChange`, `checkRemoval`); API ve web aynısını kullanıyor.
+- **Eşzamanlılık:** üyelik değişiklikleri çalışma alanı satırını kilitliyor (son owner yarışı), davet kabulü koşullu güncellemeyle tek kullanımlık. İkisi de "kilidi kaldırınca test kırılıyor mu" diye denendi.
+- **Web:** giriş/kayıt, GitHub butonu, ayarlar; çalışma alanı seçici (kenar çubuğu, seçim URL'de), oluşturma formu (addan kısa ad önerisi), üyeler sayfası, davet linki oluşturma ve `/invite/[token]` kabul sayfası.
+- **Testler:** shared 27, API 302, web 61. Yatay yetki tek tabloda: her çalışma alanı ucu için başka çalışma alanından 404 ve yetersiz rolle 403, ikisinde de veritabanının değişmediği kontrol ediliyor.
+
+**Kırılgan noktalar**
+
+- Yeni bir çalışma alanı ucu eklenince `horizontal-access.test.ts`'deki tabloya da eklenmeli; unutulursa o uç yatay yetki testi olmadan kalır.
+- `loadMembership` route parametresinin adının `:id` olmasına güveniyor. Faz 2'de `/projects/:id` gibi uçlarda çalışma alanı ID'si URL'de olmayacak; orada üyelik projeden bulunacak, bu middleware doğrudan kullanılamaz.
+- `packages/shared` göreli importlarda `.ts` uzantısı kullanıyor (`allowImportingTsExtensions`). Faz 3'te API `tsc` ile derlenip JS üretilirse bu importlar ya `rewriteRelativeImportExtensions` ile yeniden yazılmalı ya da shared ayrıca derlenmeli.
+- `?next=` sadece e-posta/şifre girişinde korunuyor; GitHub ile giriş akışı her zaman `/`'a dönüyor (davet linkine GitHub ile gelen kullanıcı linki yeniden açmalı).
+- Davet linki sadece oluşturma yanıtında var; listeleme ya da iptal ucu yok. Yanlış kişiye giden link 7 gün geçerli kalır (ROADMAP kapsamı böyle).
+- Web'de sayfa bileşenleri için test yok (jsdom Faz 2'de); rol seçenekleri ve buton görünürlüğü shared'daki testli fonksiyonlardan geliyor, ama sayfaların kendisi henüz sadece tarayıcıda elle denenebiliyor.
+
 ## Kararlar
 
 Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
@@ -117,3 +139,23 @@ Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
 - **`useSearchParams` kullanan parça `<Suspense>` içinde (`SearchParamAlert`):** `cacheComponents` açıkken sayfa önceden render ediliyor; arama parametresi sadece istekte bilinir.
 - **GitHub akışını başlatan uçlar hız sınırlı (15 dakikada 20), oturumsuz başlatılan akışın oturumu 10 dakika:** Akışı başlatmak Redis'te oturum açıyor; sınırsız ve 7 günlük olsa betikle Redis şişirilebilirdi. GitHub'ın `code`'u da 10 dakikada geçersiz. Girişte `regenerate` yeni oturumu normal süresiyle (7 gün) açıyor.
 - **GitHub akışında her hata web'e yönlendirme:** Giriş akışı `/login?error=...`, bağlama akışı `/settings?error=...`. Callback'teki veritabanı/Redis hataları da yakalanıp `github_failed` ile yönlendiriliyor (tarayıcıda JSON 500 sayfası yok); ayrıntı logda.
+- **Rol kuralları `@commitpano/shared`'da saf fonksiyon:** API yetki kontrolü ve web'in hangi butonu/seçeneği göstereceği aynı fonksiyondan; kural tek yerde, veritabanı olmadan birim testli. Web'deki kontrol sadece kullanıcı deneyimi, asıl karar API'de.
+- **Rol her istekte veritabanından okunuyor (`loadMembership`):** Oturuma kopyalanmıyor; rolü düşürülen ya da çıkarılan kişi bir sonraki istekte yetkisini kaybediyor (testli).
+- **UUID olmayan ID → 404:** Öyle bir kaynak olamaz; 400 dönmek bir şey kazandırmıyor, Prisma'ya geçersiz UUID gitse 500 olurdu.
+- **Son owner kuralı 409 CONFLICT:** ROADMAP durum kodu vermiyordu. 403 "rolün yetmiyor" demek; burada yetki var ama işlem çalışma alanını sahipsiz bırakır. Yetki kontrolü önce: yetkisi olmayan 403 alır, son-owner durumunu öğrenmez.
+- **Üyelik değişikliklerinde çalışma alanı satırı `SELECT ... FOR NO KEY UPDATE` ile kilitleniyor:** İki owner aynı anda birbirini düşürse ikisi de "2 owner var" görüp çalışma alanını sahipsiz bırakabilirdi. Kilit aynı çalışma alanındaki değişiklikleri sıraya sokuyor; roller ve owner sayısı kilitten sonra yeniden okunuyor. Kilidi kaldırınca eşzamanlılık testleri kırılıyor (denendi). `FOR UPDATE` değil `FOR NO KEY UPDATE`: iki değişiklik yine birbirini bekliyor, ama çalışma alanına FK ile bağlanan eklemeler (davet kabulündeki üyelik, Faz 2'de proje) beklemiyor. Rol değiştirmede ayrıca `requireRole("admin")` ön elemesi var: yetkisiz kişi kilit alamıyor, geçersiz gövdede 403 alıyor.
+- **Slug istemciden geliyor, web addan öneriyor (`slugify`):** Sunucuda otomatik üretim ve çakışmada ek koymak daha çok kod; kullanıcı kısa adı görüp değiştirebiliyor. Çakışma unique kısıtıyla 409. `PATCH` ile slug değişebiliyor (URL'ler ID kullanıyor, slug bir şeyi bozmuyor).
+- **Çalışma alanı + owner üyeliği tek `create` (iç içe yazma):** Prisma bunu tek transaction'da yapıyor; sahipsiz çalışma alanı oluşamıyor (paralel slug çakışması testinde de kayıt kalmadığı doğrulanıyor).
+- **Davet token'ı tuzsuz SHA-256 ile saklanıyor (argon2 değil):** Token 256 bit rastgele; tahmin edilemez, sözlük saldırısı işe yaramaz, yavaş hash gerekmiyor. Tuzsuz olduğu için hash'le doğrudan arama yapılabiliyor (unique index).
+- **Davet kabulünde koşullu güncelleme (`updateMany where used_at IS NULL`):** Aynı token iki kez paralel kabul edilirse ikincisi satır kilidini bekliyor, sonra 0 satır güncelliyor → 410 ve transaction üyeliği geri alıyor. Zaten üye olan kişi 409 alıyor ve davet harcanmıyor (başkası kullanabilir).
+- **Biçimi tutmayan davet token'ı veritabanına sorulmadan 404:** 43 karakter base64url değilse hiçbir davete karşılık gelemez.
+- **Davet kabulü bir butonla, sayfa açılınca otomatik değil:** Linkin bir önizleme botu ya da gömülü bir istekle çağrılması kimseyi çalışma alanına sokmasın.
+- **Üye listesinde e-posta yok:** Takım arkadaşının adresini görmek gerekmiyor; ad, kullanıcı adı, avatar, rol yetiyor.
+- **Davet ucu hız sınırları:** oluşturma 15 dakikada 20, kabul 15 dakikada 10 (IP başına).
+- **`?next=` eklendi (`safeNextPath`):** Davet linkine oturumsuz gelen kullanıcı girişten sonra linke dönebilsin. Sadece aynı origin'deki yollar kabul ediliyor (`//kotu.site`, `/\kotu.site`, tam adres → `/`); açık yönlendirmeye karşı testli. Parametre olay anında `window.location`'dan okunuyor: render'da `useSearchParams` Suspense isterdi.
+- **URL'den gelen ID'ler API yoluna `encodeURIComponent` ile ekleniyor (`workspacePath`):** `/w/..%2Fauth%2Flogout%3F/members` gibi elle bozulmuş bir link, üyeler sayfasındaki DELETE/PATCH isteğini API'de başka bir yola gönderemesin.
+- **`(app)` layout'unda tek `<Suspense>`:** Kenar çubuğu ve sayfalar `useParams` okuyor; `cacheComponents` açıkken dinamik parametre önceden render'da bilinmiyor ve Suspense yoksa build kırılıyor. İçerik zaten `/me` yüklenene kadar gösterilmediği için tek sınır yetiyor.
+- **Çalışma alanı seçimi URL'de (`/w/[workspaceId]`):** Ayrı bir istemci durumu (store) yok; yenilemede kaybolmuyor, link paylaşılabiliyor.
+- **Yatay yetki testleri tek tabloda (`horizontal-access.test.ts`):** Her uç bir satır; tablo hem "başka çalışma alanından 404" hem "yetersiz rolle 403" testlerini üretiyor, ikisinde de tabloların anlık görüntüsü değişmemeli.
+- **`test/helpers.ts` → `signUp`:** Testler gerçek kayıt ucundan oturum çerezi alıyor. Kayıt hız sınırı yüzünden bir testte en fazla 10 kullanıcı.
+- **Davet kabulünde FK ihlali (P2003) → 404:** Davet okunduktan sonra çalışma alanı silinirse üyelik eklemesi bağlanacak satırı bulamıyor; 500 yerine 404 (davet de cascade ile silinmiş oluyor).
