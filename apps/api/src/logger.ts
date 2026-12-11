@@ -16,3 +16,14 @@ export const logger = pino({
     "*.passwordHash",
   ],
 });
+
+// İstek URL'sindeki tek kullanımlık sırları maskeler: davet token'ı yolun içinde,
+// OAuth code ve state sorguda. Loglara erişen biri bunlarla daveti kabul edemesin.
+export function redactUrl(url: string): string {
+  return (
+    url
+      // Express rotaları büyük/küçük harfe duyarsız: /INVITES/... da handler'a ulaşır.
+      .replace(/\/invites\/[^/?#]+/i, "/invites/[Redacted]")
+      .replace(/([?&](?:code|state)=)[^&#]*/gi, "$1[Redacted]")
+  );
+}

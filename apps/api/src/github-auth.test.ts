@@ -638,3 +638,118 @@ describe("GitHub akışı: hata yönlendirmeleri", () => {
     expect(user.githubId).toBe(999n);
   });
 });
+
+// Faz 1 sonu uç durumları: state doğrulaması.
+describe("GitHub OAuth state edge cases", () => {
+  it("starting the flow again invalidates the previous state", async () => {
+    const first = await startFlow();
+    const second = await startFlow("/auth/github", first.cookie);
+
+    const res = await callback(second.cookie, {
+      code: "code-123",
+      state: first.state,
+    });
+
+    expect(res.status).toBe(400);
+    expect(await prisma.user.count()).toBe(0);
+  });
+
+  it("the latest state still works after restarting the flow", async () => {
+    const first = await startFlow();
+    const second = await startFlow("/auth/github", first.cookie);
+
+    const res = await callback(second.cookie, {
+      code: "code-123",
+      state: second.state,
+    });
+
+    expect(res.status).toBe(302);
+    expect(await prisma.user.count()).toBe(1);
+  });
+
+  it("a duplicated state query parameter is 400, not 500", async () => {
+    const flow = await startFlow();
+
+    const res = await request(app)
+      .get(
+        `/auth/github/callback?code=code-123&state=${flow.state}&state=${flow.state}`,
+      )
+      .set("Cookie", flow.cookie);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(await prisma.user.count()).toBe(0);
+  });
+
+  it("an empty state is 400", async () => {
+    const flow = await startFlow();
+
+    const res = await callback(flow.cookie, { code: "code-123", state: "" });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("state differing only in case is rejected", async () => {
+    const flow = await startFlow();
+    const flipped = flow.state.replace(/[a-z]/, (c) => c.toUpperCase());
+    // Rastgele state'te en az bir küçük harf olmalı; yoksa test anlamsız.
+    expect(flipped).not.toBe(flow.state);
+
+    const res = await callback(flow.cookie, {
+      code: "code-123",
+      state: flipped,
+    });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("a denied callback consumes the state: replaying it with a code is 400", async () => {
+    const flow = await startFlow();
+    const denied = await callback(flow.cookie, {
+      state: flow.state,
+      error: "access_denied",
+    });
+    expect(denied.status).toBe(302);
+
+    const replay = await callback(flow.cookie, {
+      code: "code-123",
+      state: flow.state,
+    });
+
+    expect(replay.status).toBe(400);
+    expect(await prisma.user.count()).toBe(0);
+  });
+
+  it("a mode query parameter cannot turn a login flow into a link flow", async () => {
+    const flow = await startFlow();
+
+    const res = await callback(flow.cookie, {
+      code: "code-123",
+      state: flow.state,
+      mode: "link",
+    });
+
+    // Giriş akışı gibi davranır: yeni hesap açılır, ana sayfaya döner.
+    expect(res.status).toBe(302);
+    expect(new URL(res.get("Location")!).pathname).toBe("/");
+    expect(await prisma.user.count()).toBe(1);
+  });
+
+  it("the state from a failed GitHub token exchange cannot be reused", async () => {
+    server.use(
+      http.post("https://github.com/login/oauth/access_token", () =>
+        HttpResponse.json({ error: "bad_verification_code" }),
+      ),
+    );
+    const flow = await startFlow();
+    await callback(flow.cookie, { code: "kotu", state: flow.state });
+    server.resetHandlers();
+
+    const replay = await callback(flow.cookie, {
+      code: "code-123",
+      state: flow.state,
+    });
+
+    expect(replay.status).toBe(400);
+  });
+});

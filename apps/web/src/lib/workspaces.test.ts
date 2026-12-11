@@ -39,3 +39,34 @@ describe("workspacePath", () => {
     expect(new URL(path, "http://api").pathname).toBe(path);
   });
 });
+
+// Faz 1 sonu uç durumları.
+describe("workspacePath edge cases", () => {
+  it.each([
+    ["dot-dot", ".."],
+    ["single dot", "."],
+    ["slash", "a/b"],
+    ["hash", "x#frag"],
+    ["already encoded traversal", "%2e%2e%2fauth"],
+  ])("keeps %s inside a single /workspaces/<id> segment", (_, id) => {
+    const url = new URL(workspacePath(id), "http://api");
+
+    expect(url.pathname.startsWith("/workspaces/")).toBe(true);
+    expect(url.pathname.split("/")).toHaveLength(3);
+    // Son parça boş kalırsa istek /workspaces/ (liste) ucuna düşer.
+    expect(url.pathname.split("/")[2]).not.toBe("");
+    expect(url.search).toBe("");
+    expect(url.hash).toBe("");
+  });
+});
+
+describe("slugify output always passes the API slug rule when long enough", () => {
+  it.each(["Ğ-Ü-Ş", "a — b", "ÇOK  BÜYÜK   HARF", `${"ş".repeat(50)}`])(
+    "%s",
+    (name) => {
+      const slug = slugify(name);
+      if (slug.length >= 3) expect(slug).toMatch(API_SLUG);
+      expect(slug.length).toBeLessThanOrEqual(40);
+    },
+  );
+});

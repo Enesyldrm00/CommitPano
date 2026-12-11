@@ -254,3 +254,198 @@ describe("POST /invites/:token/accept", () => {
     expect(res.status).toBe(429);
   });
 });
+
+// Faz 1 sonu uç durumları.
+describe("invite creation: edge cases", () => {
+  it("admin may create an admin invite", async () => {
+    const admin = await signUp(app, "Admin");
+    await addMember(admin, "admin");
+
+    const res = await createInvite(admin, "admin");
+
+    expect(res.status).toBe(201);
+    expect(res.body.invite.role).toBe("admin");
+  });
+
+  it.each([
+    ["missing role", {}],
+    ["unknown role", { role: "superadmin" }],
+    ["role with different case", { role: "Member" }],
+  ])("%s → 400 and no invite stored", async (_, body) => {
+    const res = await request(app)
+      .post(`/workspaces/${workspaceId}/invites`)
+      .set("Cookie", ayse.cookie)
+      .send(body);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(await prisma.invite.count()).toBe(0);
+  });
+
+  it("viewer with an owner-role body gets 403, not 400 (role checked first)", async () => {
+    const viewer = await signUp(app, "Viewer");
+    await addMember(viewer, "viewer");
+
+    const res = await createInvite(viewer, "owner");
+
+    expect(res.status).toBe(403);
+    expect(await prisma.invite.count()).toBe(0);
+  });
+
+  it("response never exposes the stored token hash", async () => {
+    const res = await createInvite(ayse, "member");
+    const stored = await prisma.invite.findFirstOrThrow();
+
+    expect(JSON.stringify(res.body)).not.toContain(stored.tokenHash);
+  });
+
+  it("invite URL token matches the 43-char base64url format accepted by /accept", async () => {
+    const token = await inviteToken();
+
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+});
+
+describe("invite acceptance: edge cases", () => {
+  it("role sent in the accept body is ignored; the invite's role wins", async () => {
+    const token = await inviteToken("viewer");
+    const mehmet = await signUp(app, "Mehmet");
+
+    const res = await request(app)
+      .post(`/invites/${token}/accept`)
+      .set("Cookie", mehmet.cookie)
+      .send({
+        role: "owner",
+        workspaceId: "11111111-1111-4111-8111-111111111111",
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.workspace).toMatchObject({
+      id: workspaceId,
+      role: "viewer",
+    });
+    const m = await prisma.membership.findUniqueOrThrow({
+      where: { userId_workspaceId: { userId: mehmet.id, workspaceId } },
+    });
+    expect(m.role).toBe("viewer");
+  });
+
+  it("invite still valid one minute before expiry is accepted", async () => {
+    const token = await inviteToken();
+    await prisma.invite.updateMany({
+      data: { expiresAt: new Date(Date.now() + 60_000) },
+    });
+
+    const res = await accept(await signUp(app, "Mehmet"), token);
+
+    expect(res.status).toBe(200);
+  });
+
+  it("expired invite stays unused (410 does not mark it used)", async () => {
+    const token = await inviteToken();
+    await prisma.invite.updateMany({
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+
+    await accept(await signUp(app, "Mehmet"), token);
+
+    expect((await prisma.invite.findFirstOrThrow()).usedAt).toBeNull();
+  });
+
+  it("the user who accepted cannot accept the same token again (410, not 409)", async () => {
+    const token = await inviteToken();
+    const mehmet = await signUp(app, "Mehmet");
+    await accept(mehmet, token);
+
+    const again = await accept(mehmet, token);
+
+    expect(again.status).toBe(410);
+  });
+
+  it("invite of a deleted workspace is 404 and creates no membership", async () => {
+    const token = await inviteToken();
+    await request(app)
+      .delete(`/workspaces/${workspaceId}`)
+      .set("Cookie", ayse.cookie);
+    const mehmet = await signUp(app, "Mehmet");
+
+    const res = await accept(mehmet, token);
+
+    expect(res.status).toBe(404);
+    expect(
+      await prisma.membership.count({ where: { userId: mehmet.id } }),
+    ).toBe(0);
+  });
+
+  it("a removed member can rejoin with a fresh invite and gets the new invite's role", async () => {
+    const mehmet = await signUp(app, "Mehmet");
+    await addMember(mehmet, "admin");
+    await request(app)
+      .delete(`/workspaces/${workspaceId}/members/${mehmet.id}`)
+      .set("Cookie", ayse.cookie);
+    const token = await inviteToken("viewer");
+
+    const res = await accept(mehmet, token);
+
+    expect(res.status).toBe(200);
+    expect(res.body.workspace.role).toBe("viewer");
+  });
+
+  it.each([
+    ["44 chars", "A".repeat(44)],
+    ["42 chars", "A".repeat(42)],
+    ["43 chars with a dot", `${"A".repeat(42)}.`],
+    ["43 chars with a plus", `${"A".repeat(42)}+`],
+  ])(
+    "token of the wrong shape (%s) is 404 and touches no invite",
+    async (_, token) => {
+      const valid = await inviteToken();
+
+      const res = await accept(ayse, token);
+
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe("NOT_FOUND");
+      // Gerçek davet etkilenmedi.
+      expect((await accept(await signUp(app, "Mehmet"), valid)).status).toBe(
+        200,
+      );
+    },
+  );
+
+  it("a valid token with an extra character appended does not match the invite", async () => {
+    const token = await inviteToken();
+
+    const res = await accept(await signUp(app, "Mehmet"), `${token}A`);
+
+    expect(res.status).toBe(404);
+    expect((await prisma.invite.findFirstOrThrow()).usedAt).toBeNull();
+  });
+
+  it("once rate-limited, even a valid token is refused with 429 and the invite is not consumed", async () => {
+    const token = await inviteToken();
+    const mehmet = await signUp(app, "Mehmet");
+    for (let i = 0; i < 10; i++) await accept(mehmet, "A".repeat(43));
+
+    const res = await accept(mehmet, token);
+
+    expect(res.status).toBe(429);
+    expect(res.body.error.code).toBe("RATE_LIMITED");
+    expect((await prisma.invite.findFirstOrThrow()).usedAt).toBeNull();
+    expect(
+      await prisma.membership.count({ where: { userId: mehmet.id } }),
+    ).toBe(0);
+  });
+
+  it("five users accepting the same token concurrently: exactly one joins", async () => {
+    const token = await inviteToken();
+    const users = await Promise.all(
+      ["U1", "U2", "U3", "U4", "U5"].map((n) => signUp(app, n)),
+    );
+
+    const results = await Promise.all(users.map((u) => accept(u, token)));
+
+    expect(results.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(results.filter((r) => r.status === 410)).toHaveLength(4);
+    expect(await prisma.membership.count({ where: { workspaceId } })).toBe(2);
+  });
+});

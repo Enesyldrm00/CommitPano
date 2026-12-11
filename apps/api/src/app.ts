@@ -8,7 +8,7 @@ import { errorHandler, notFoundHandler } from "./errors.js";
 import { githubAuthRouter } from "./github-auth.js";
 import { healthRouter } from "./health.js";
 import { invitesRouter } from "./invites.js";
-import { logger } from "./logger.js";
+import { logger, redactUrl } from "./logger.js";
 import { meRouter } from "./me.js";
 import { membersRouter } from "./members.js";
 import { sessionMiddleware } from "./session.js";
@@ -24,7 +24,26 @@ export function createApp() {
   // Sadece web uygulamasının origin'i; credentials: true → tarayıcı çerezi gönderebilsin.
   app.use(cors({ origin: config.WEB_ORIGIN, credentials: true }));
   // Her isteği (method, url, status, süre) logla; handler'larda req.log kullanılabilir.
-  app.use(pinoHttp({ logger }));
+  // İstek logunda sadece bu alanlar var: query ve params yazılmaz (OAuth code/state,
+  // davet token'ı orada da duruyor), URL maskelenir (redactUrl).
+  app.use(
+    pinoHttp({
+      logger,
+      serializers: {
+        req: (req: {
+          id: unknown;
+          method: string;
+          url: string;
+          headers: unknown;
+        }) => ({
+          id: req.id,
+          method: req.method,
+          url: redactUrl(req.url),
+          headers: req.headers,
+        }),
+      },
+    }),
+  );
   app.use(express.json());
 
   // /healthz oturumdan önce: sağlık kontrolü çerez okumasın, oturum deposuna bağlı olmasın.

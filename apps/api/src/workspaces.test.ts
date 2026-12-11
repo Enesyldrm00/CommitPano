@@ -342,3 +342,176 @@ describe("DELETE /workspaces/:id", () => {
     expect(res.status).toBe(404);
   });
 });
+
+// Faz 1 sonu uç durumları.
+describe("workspace validation and boundary values", () => {
+  it("accepts name of exactly 100 chars and slugs of exactly 3 and 40 chars", async () => {
+    const short = await createWorkspace(ayse, {
+      name: "a".repeat(100),
+      slug: "abc",
+    });
+    const long = await createWorkspace(ayse, {
+      name: "B",
+      slug: "b".repeat(40),
+    });
+
+    expect(short.status).toBe(201);
+    expect(short.body.workspace.name).toBe("a".repeat(100));
+    expect(long.status).toBe(201);
+  });
+
+  it("rejects a 101-char name with 400 and the name field in details", async () => {
+    const res = await createWorkspace(ayse, {
+      name: "a".repeat(101),
+      slug: "acme",
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(res.body.error.details[0].path).toBe("name");
+    expect(await prisma.workspace.count()).toBe(0);
+  });
+
+  it("trims surrounding whitespace from the name", async () => {
+    const res = await createWorkspace(ayse, { name: "  Acme  ", slug: "acme" });
+
+    expect(res.body.workspace.name).toBe("Acme");
+  });
+
+  it.each([
+    ["JSON array", [{ name: "Acme", slug: "acme" }]],
+    ["slug as number", { name: "Acme", slug: 123 }],
+    ["missing slug", { name: "Acme" }],
+  ])("rejects %s with 400", async (_, body) => {
+    const res = await createWorkspace(ayse, body);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(await prisma.workspace.count()).toBe(0);
+  });
+
+  it("ignores client-supplied id, createdAt and memberships (no mass assignment)", async () => {
+    const mehmet = await signUp(app, "Mehmet");
+    const forcedId = "11111111-1111-4111-8111-111111111111";
+
+    const res = await createWorkspace(ayse, {
+      name: "Acme",
+      slug: "acme",
+      id: forcedId,
+      createdAt: "2000-01-01T00:00:00.000Z",
+      memberships: { create: { userId: mehmet.id, role: "owner" } },
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.workspace.id).not.toBe(forcedId);
+    expect(res.body.workspace.createdAt).not.toBe("2000-01-01T00:00:00.000Z");
+    // Sadece oluşturan üye; Mehmet'e üyelik açılmadı.
+    expect(
+      await prisma.membership.count({ where: { userId: mehmet.id } }),
+    ).toBe(0);
+  });
+});
+
+describe("PATCH /workspaces/:id edge cases", () => {
+  it.each([
+    ["invalid slug", { slug: "Acme" }, "slug"],
+    ["101-char name", { name: "a".repeat(101) }, "name"],
+    ["blank name", { name: "   " }, "name"],
+  ])(
+    "rejects %s with 400 and leaves the workspace unchanged",
+    async (_, body, field) => {
+      const id = await ayseWorkspace();
+
+      const res = await request(app)
+        .patch(`/workspaces/${id}`)
+        .set("Cookie", ayse.cookie)
+        .send(body);
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.details[0].path).toBe(field);
+      const ws = await prisma.workspace.findUniqueOrThrow({ where: { id } });
+      expect(ws).toMatchObject({ name: "Acme", slug: "acme" });
+    },
+  );
+
+  it("re-sending the workspace's own current slug is 200, not 409", async () => {
+    const id = await ayseWorkspace();
+
+    const res = await request(app)
+      .patch(`/workspaces/${id}`)
+      .set("Cookie", ayse.cookie)
+      .send({ slug: "acme", name: "Acme 2" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.workspace).toMatchObject({
+      slug: "acme",
+      name: "Acme 2",
+      role: "owner",
+    });
+  });
+
+  it("member with an invalid body gets 403, not 400 (role is checked before validation)", async () => {
+    const id = await ayseWorkspace();
+    const mehmet = await signUp(app, "Mehmet");
+    await addMember(id, mehmet, "member");
+
+    const res = await request(app)
+      .patch(`/workspaces/${id}`)
+      .set("Cookie", mehmet.cookie)
+      .send({ slug: "GECERSIZ" });
+
+    expect(res.status).toBe(403);
+  });
+
+  it("two parallel PATCHes to the same free slug on different workspaces: one 200, one 409", async () => {
+    const first = await ayseWorkspace("acme");
+    const second = await ayseWorkspace("beta");
+
+    const results = await Promise.all(
+      [first, second].map((id) =>
+        request(app)
+          .patch(`/workspaces/${id}`)
+          .set("Cookie", ayse.cookie)
+          .send({ slug: "ortak" }),
+      ),
+    );
+
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await prisma.workspace.count({ where: { slug: "ortak" } })).toBe(1);
+  });
+
+  it("admin demoted to member loses PATCH rights on the very next request", async () => {
+    const id = await ayseWorkspace();
+    const admin = await signUp(app, "Admin");
+    await addMember(id, admin, "admin");
+    await request(app)
+      .patch(`/workspaces/${id}/members/${admin.id}`)
+      .set("Cookie", ayse.cookie)
+      .send({ role: "member" });
+
+    const res = await request(app)
+      .patch(`/workspaces/${id}`)
+      .set("Cookie", admin.cookie)
+      .send({ name: "Ele geçirildi" });
+
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("stale session of a deleted user", () => {
+  // Hesap silinince açık oturum geçersiz sayılmalı (NOTES: /me böyle davranıyor).
+  // Oturumdaki kullanıcı veritabanında yokken çalışma alanı oluşturmak 500 değil 401 olmalı.
+  it("POST /workspaces with a session whose user was deleted returns 401, not 500", async () => {
+    await prisma.user.delete({ where: { id: ayse.id } });
+
+    const res = await createWorkspace(ayse, { name: "Acme", slug: "acme" });
+
+    expect(res.status).toBe(401);
+    expect(await prisma.workspace.count()).toBe(0);
+    // Oturum gerçekten silindi: aynı çerez sonraki istekte de 401.
+    const again = await request(app)
+      .get("/workspaces")
+      .set("Cookie", ayse.cookie);
+    expect(again.status).toBe(401);
+  });
+});

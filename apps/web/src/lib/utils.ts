@@ -14,6 +14,11 @@ export function safeNextPath(next: string | null, origin: string): string {
   try {
     const url = new URL(next, origin);
     if (url.origin !== origin) return "/";
+    // "/..//kotu.site" aynı origin'de çözülür ama pathname "//kotu.site" olur;
+    // tarayıcı bunu protokolsüz adres sayıp başka siteye gider.
+    // "/\\" kontrolü savunma amaçlı: http(s)'de URL zaten \'yi /'ye çeviriyor.
+    if (url.pathname.startsWith("//") || url.pathname.startsWith("/\\"))
+      return "/";
     return url.pathname + url.search + url.hash;
   } catch {
     return "/";

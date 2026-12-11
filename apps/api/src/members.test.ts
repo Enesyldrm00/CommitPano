@@ -361,3 +361,170 @@ describe("DELETE /workspaces/:id/members/:userId", () => {
     expect(await roleOf(mehmet)).toBe("member");
   });
 });
+
+// Faz 1 sonu uç durumları.
+describe("member role changes: edge cases", () => {
+  it("setting the same role again is a 200 no-op", async () => {
+    const mehmet = await member("Mehmet", "member");
+
+    const res = await changeRole(ayse, mehmet.id, "member");
+
+    expect(res.status).toBe(200);
+    expect(res.body.member).toMatchObject({ id: mehmet.id, role: "member" });
+  });
+
+  it("missing role in body is 400 for an admin", async () => {
+    const admin = await member("Admin", "admin");
+    const mehmet = await member("Mehmet", "member");
+
+    const res = await request(app)
+      .patch(`/workspaces/${workspaceId}/members/${mehmet.id}`)
+      .set("Cookie", admin.cookie)
+      .send({});
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0].path).toBe("role");
+    expect(await roleOf(mehmet)).toBe("member");
+  });
+
+  it("response does not include the member's email", async () => {
+    const mehmet = await member("Mehmet", "member");
+
+    const res = await changeRole(ayse, mehmet.id, "admin");
+
+    expect(JSON.stringify(res.body)).not.toContain("@example.com");
+  });
+
+  it("admin can demote themselves and immediately loses admin rights", async () => {
+    const admin = await member("Admin", "admin");
+    const mehmet = await member("Mehmet", "member");
+
+    expect((await changeRole(admin, admin.id, "viewer")).status).toBe(200);
+
+    expect(await roleOf(admin)).toBe("viewer");
+    expect((await changeRole(admin, mehmet.id, "admin")).status).toBe(403);
+    expect(await roleOf(mehmet)).toBe("member");
+  });
+
+  it("admin cannot change their own role to owner even with another owner present", async () => {
+    const admin = await member("Admin", "admin");
+    await member("Owner2", "owner");
+
+    const res = await changeRole(admin, admin.id, "owner");
+
+    expect(res.status).toBe(403);
+    expect(await roleOf(admin)).toBe("admin");
+  });
+
+  it("last owner re-setting own role to owner is a 200 no-op", async () => {
+    const res = await changeRole(ayse, ayse.id, "owner");
+
+    expect(res.status).toBe(200);
+    expect(await roleOf(ayse)).toBe("owner");
+  });
+
+  it("an owner promoted by another owner can then demote the original owner", async () => {
+    const mehmet = await member("Mehmet", "member");
+    await changeRole(ayse, mehmet.id, "owner");
+
+    const res = await changeRole(mehmet, ayse.id, "viewer");
+
+    expect(res.status).toBe(200);
+    expect(await roleOf(ayse)).toBe("viewer");
+    expect(
+      await prisma.membership.count({ where: { workspaceId, role: "owner" } }),
+    ).toBe(1);
+  });
+});
+
+describe("member removal: edge cases", () => {
+  it("malformed user id on DELETE is 404 and nothing is removed", async () => {
+    const res = await remove(ayse, "not-a-uuid");
+
+    expect(res.status).toBe(404);
+    expect(await prisma.membership.count({ where: { workspaceId } })).toBe(1);
+  });
+
+  it("removing the same member twice: second call is 404", async () => {
+    const mehmet = await member("Mehmet", "member");
+    expect((await remove(ayse, mehmet.id)).status).toBe(204);
+
+    const again = await remove(ayse, mehmet.id);
+
+    expect(again.status).toBe(404);
+  });
+
+  it("two admins removing the same member in parallel: one 204, one 404", async () => {
+    const admin = await member("Admin", "admin");
+    const mehmet = await member("Mehmet", "member");
+
+    const results = await Promise.all([
+      remove(ayse, mehmet.id),
+      remove(admin, mehmet.id),
+    ]);
+
+    expect(results.map((r) => r.status).sort()).toEqual([204, 404]);
+    expect(await roleOf(mehmet)).toBeUndefined();
+  });
+
+  it("a member who left can no longer list members or change roles", async () => {
+    const admin = await member("Admin", "admin");
+    const mehmet = await member("Mehmet", "member");
+    expect((await remove(admin, admin.id)).status).toBe(204);
+
+    const list = await request(app)
+      .get(`/workspaces/${workspaceId}/members`)
+      .set("Cookie", admin.cookie);
+    const patch = await changeRole(admin, mehmet.id, "viewer");
+
+    expect(list.status).toBe(404);
+    expect(patch.status).toBe(404);
+    expect(await roleOf(mehmet)).toBe("member");
+  });
+
+  it("the sole owner can leave only after promoting someone else", async () => {
+    const mehmet = await member("Mehmet", "member");
+    expect((await remove(ayse, ayse.id)).status).toBe(409);
+
+    await changeRole(ayse, mehmet.id, "owner");
+    const res = await remove(ayse, ayse.id);
+
+    expect(res.status).toBe(204);
+    expect(await roleOf(mehmet)).toBe("owner");
+  });
+
+  it("owner demoting self while the other owner leaves in parallel never leaves the workspace ownerless", async () => {
+    // Farklı iki işlem (PATCH + DELETE) aynı kilidi paylaşıyor mu?
+    const mehmet = await member("Mehmet", "owner");
+
+    const results = await Promise.all([
+      changeRole(ayse, ayse.id, "member"),
+      remove(mehmet, mehmet.id),
+    ]);
+
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 409)).toHaveLength(1);
+    expect(
+      await prisma.membership.count({ where: { workspaceId, role: "owner" } }),
+    ).toBe(1);
+  });
+
+  it("owner removing the other owner while that owner demotes the first in parallel keeps one owner", async () => {
+    const mehmet = await member("Mehmet", "owner");
+
+    const [removed, demoted] = await Promise.all([
+      remove(ayse, mehmet.id),
+      changeRole(mehmet, ayse.id, "viewer"),
+    ]);
+
+    // Kilit sırası belirler: ya Ayşe önce çıkarır (204) ve Mehmet artık üye değildir
+    // (404), ya Mehmet önce düşürür (200) ve viewer Ayşe çıkaramaz (403).
+    expect([
+      [204, 404],
+      [403, 200],
+    ]).toContainEqual([removed.status, demoted.status]);
+    expect(
+      await prisma.membership.count({ where: { workspaceId, role: "owner" } }),
+    ).toBe(1);
+  });
+});

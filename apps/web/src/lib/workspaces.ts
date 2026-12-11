@@ -30,8 +30,12 @@ export const workspaceKeys = {
 
 // URL'den gelen ID kodlanarak yola eklenir: elle bozulmuş bir link ("..%2F" ya da
 // "?" içeren) API'de başka bir yola istek attıramasın.
+// "." ve ".." tek başına segment olunca URL'de çözülür (encodeURIComponent onları
+// kodlamaz, %2E de aynı sayılır). Onlar geçersiz bir ID'ye çevrilir; API 404 döner.
 export function workspacePath(id: string): string {
-  return `/workspaces/${encodeURIComponent(id)}`;
+  const segment =
+    id === "." || id === ".." ? "invalid" : encodeURIComponent(id);
+  return `/workspaces/${segment}`;
 }
 
 export function useWorkspaces() {

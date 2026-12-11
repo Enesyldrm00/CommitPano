@@ -51,6 +51,15 @@
 - `?next=` sadece e-posta/şifre girişinde korunuyor; GitHub ile giriş akışı her zaman `/`'a dönüyor (davet linkine GitHub ile gelen kullanıcı linki yeniden açmalı).
 - Davet linki sadece oluşturma yanıtında var; listeleme ya da iptal ucu yok. Yanlış kişiye giden link 7 gün geçerli kalır (ROADMAP kapsamı böyle).
 - Web'de sayfa bileşenleri için test yok (jsdom Faz 2'de); rol seçenekleri ve buton görünürlüğü shared'daki testli fonksiyonlardan geliyor, ama sayfaların kendisi henüz sadece tarayıcıda elle denenebiliyor.
+- `requireAuth` sadece oturumda `userId` var mı diye bakıyor; kullanıcının hâlâ var olduğunu kontrol etmiyor. Silinmiş kullanıcı oturumu şimdilik `/me`'de ve `POST /workspaces`'te (FK ihlali) yakalanıp 401'e çevriliyor. Hesap silme ucu eklenirse bu kontrol `requireAuth`'a taşınmalı.
+- Üretimde `trust proxy` henüz yok (Faz 3 maddesi). Olmazsa Caddy arkasında hız sınırı herkesi tek IP sayar ve `secure` çerez yazılmaz.
+
+**Faz sonu rutini**
+
+- `test-writer` 129 uç durum testi ekledi ve 3 hata buldu, hepsi düzeltildi: `safeNextPath`'te `/..//kotu.site` ile açık yönlendirme; `workspacePath`'te `.`/`..` ID'sinin yolu çözmesi (WHATWG URL `%2E%2E`'yi de `..` sayıyor, bu yüzden kodlamak yetmedi); silinmiş kullanıcının oturumuyla `POST /workspaces` → 500 (artık oturum silinip 401).
+- `security-check`: kritik yok, `pnpm audit --prod` temiz. İstek logunda davet token'ı (URL'de) ve OAuth `code`/`state` (URL'de ve `query`'de) düz yazılıyordu; düzeltildi.
+- `reviewer`: `query` alanından sızıntının sürdüğünü yakaladı (sadece `url` maskelenmişti); düzeltildi, testleri sıkılaştırıldı.
+- Son durum: shared 27, API 421, web 79 test.
 
 ## Kararlar
 
@@ -159,3 +168,5 @@ Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
 - **Yatay yetki testleri tek tabloda (`horizontal-access.test.ts`):** Her uç bir satır; tablo hem "başka çalışma alanından 404" hem "yetersiz rolle 403" testlerini üretiyor, ikisinde de tabloların anlık görüntüsü değişmemeli.
 - **`test/helpers.ts` → `signUp`:** Testler gerçek kayıt ucundan oturum çerezi alıyor. Kayıt hız sınırı yüzünden bir testte en fazla 10 kullanıcı.
 - **Davet kabulünde FK ihlali (P2003) → 404:** Davet okunduktan sonra çalışma alanı silinirse üyelik eklemesi bağlanacak satırı bulamıyor; 500 yerine 404 (davet de cascade ile silinmiş oluyor).
+- **İstek logu kendi serializer'ıyla (`app.ts`, `redactUrl`):** pino-http'nin varsayılan `req` çıktısında `url`, `query` ve `params` var; davet token'ı yolda, OAuth `code`/`state` sorguda duruyor. Serializer sadece `id`, `method`, maskelenmiş `url` ve `headers` döndürüyor (başlıklardaki çerez/authorization `redact` ile gizleniyor). Veritabanında token'ın hash'ini tutup logda düz yazmak hash'in anlamını sıfırlardı.
+- **`workspacePath`'te `.`/`..` → `invalid`:** Bu iki değer tek başına bir yol segmenti olunca URL ayrıştırıcısı onları çözüyor, `%2E` ile kodlamak da işe yaramıyor. Geçersiz bir sabit ID'ye çevrilince API UUID doğrulamasında 404 dönüyor.

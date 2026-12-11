@@ -148,3 +148,119 @@ describe("PATCH /me", () => {
     expect(res.status).toBe(401);
   });
 });
+
+// Faz 1 sonu uç durumları.
+describe("PATCH /me edge cases", () => {
+  async function otherUser(email: string) {
+    const res = await request(app).post("/auth/register").send({
+      email,
+      password: "dogru-at-pil-zimba",
+      name: "Diğer",
+    });
+    return {
+      id: res.body.user.id as string,
+      cookie: res
+        .get("Set-Cookie")!
+        .find((c) => c.startsWith(`${SESSION_COOKIE}=`))!
+        .split(";")[0]!,
+    };
+  }
+
+  it.each(["a_b-1", "123", "___", "---", "a".repeat(29) + "_"])(
+    "accepts username made only of allowed characters: %s",
+    async (username) => {
+      const res = await patchMe({ username });
+
+      expect(res.status).toBe(200);
+      expect(res.body.user.username).toBe(username);
+    },
+  );
+
+  it.each([
+    ["number", 123],
+    ["null", null],
+    ["leading space", " abc"],
+    ["trailing newline", "abc\n"],
+    ["empty string", ""],
+  ])("rejects username of type/shape %s with 400", async (_, username) => {
+    const res = await patchMe({ username });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0].path).toBe("username");
+  });
+
+  it("accepts a 100-char name, rejects 101 chars", async () => {
+    expect((await patchMe({ name: "a".repeat(100) })).status).toBe(200);
+
+    const res = await patchMe({ name: "a".repeat(101) });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0].path).toBe("name");
+  });
+
+  it("trims the name", async () => {
+    const res = await patchMe({ name: "  Ayşe Y.  " });
+
+    expect(res.body.user.name).toBe("Ayşe Y.");
+  });
+
+  it("two users claiming the same free username in parallel: one 200, one 409", async () => {
+    const other = await otherUser("mehmet@example.com");
+
+    const results = await Promise.all([
+      patchMe({ username: "ortak" }),
+      request(app)
+        .patch("/me")
+        .set("Cookie", other.cookie)
+        .send({ username: "ortak" }),
+    ]);
+
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await prisma.user.count({ where: { username: "ortak" } })).toBe(1);
+  });
+
+  it("409 on username leaves the name in the same request unchanged", async () => {
+    await otherUser("mehmet@example.com");
+
+    const res = await patchMe({ name: "Yeni Ad", username: "mehmet" });
+
+    expect(res.status).toBe(409);
+    const me = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(me.name).toBe("Ayşe");
+  });
+
+  it("a username taken via PATCH is skipped by later auto-generated usernames", async () => {
+    expect((await patchMe({ username: "zeynep" })).status).toBe(200);
+
+    await otherUser("zeynep@example.com");
+
+    const zeynep = await prisma.user.findUniqueOrThrow({
+      where: { email: "zeynep@example.com" },
+    });
+    expect(zeynep.username).toBe("zeynep2");
+  });
+
+  it("githubId and avatarUrl cannot be set through PATCH /me", async () => {
+    const res = await patchMe({
+      name: "Ayşe",
+      githubId: 1,
+      avatarUrl: "https://kotu.site/x.png",
+      githubLinked: true,
+    });
+
+    expect(res.status).toBe(200);
+    const me = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(me.githubId).toBeNull();
+    expect(me.avatarUrl).toBeNull();
+    expect(res.body.user.githubLinked).toBe(false);
+  });
+
+  it("deleted user's session gets 401 on PATCH and the session is destroyed", async () => {
+    await prisma.user.delete({ where: { id: userId } });
+
+    const res = await patchMe({ name: "Hayalet" });
+
+    expect(res.status).toBe(401);
+    expect(await redis.keys("sess:*")).toEqual([]);
+  });
+});

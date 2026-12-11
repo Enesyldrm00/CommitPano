@@ -162,3 +162,84 @@ describe("rolü yetmeyen üye → 403, hiçbir şey değişmez", () => {
     expect(await snapshot()).toEqual(before);
   });
 });
+
+// Faz 1 sonu uç durumları: geçersiz ID'ler ve roller arası sızıntı.
+describe("malformed ids → 404 on every workspace endpoint, nothing changes", () => {
+  // A kendi çalışma alanının owner'ı; yine de bozuk ID'lerle 500 değil 404 almalı.
+  const badIds = [
+    "not-a-uuid",
+    "1' OR '1'='1",
+    "00000000-0000-0000-0000-00000000000g",
+  ];
+  const cases = endpoints.flatMap((e) =>
+    badIds.map(
+      (bad) =>
+        [
+          `${label(e)} with workspace id ${JSON.stringify(bad)}`,
+          e,
+          bad,
+        ] as const,
+    ),
+  );
+
+  it.each(cases)("%s", async (_, e, bad) => {
+    const before = await snapshot();
+
+    const res = await send(a, e, {
+      workspaceId: encodeURIComponent(bad),
+      memberId: ctx.memberId,
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe("NOT_FOUND");
+    expect(await snapshot()).toEqual(before);
+  });
+
+  const memberEndpoints = endpoints.filter((e) =>
+    e.path({ workspaceId: "w", memberId: "m" }).includes("/members/"),
+  );
+  it.each(memberEndpoints.map((e) => [label(e), e] as const))(
+    "%s with malformed member id returns 404 for the owner",
+    async (_, e) => {
+      const before = await snapshot();
+
+      const res = await send(a, e, {
+        workspaceId: ctx.workspaceId,
+        memberId: "not-a-uuid",
+      });
+
+      expect(res.status).toBe(404);
+      expect(await snapshot()).toEqual(before);
+    },
+  );
+});
+
+describe("roles do not leak across workspaces", () => {
+  it("owner of workspace B who is only a viewer in A gets 403 on A's admin endpoints", async () => {
+    // B kendi alanında owner; A'da viewer. B'deki rolü A'ya taşınmamalı.
+    await prisma.membership.create({
+      data: { workspaceId: ctx.workspaceId, userId: b.id, role: "viewer" },
+    });
+    const before = await snapshot();
+
+    const results = await Promise.all(
+      endpoints
+        .filter((e) => e.minRole !== "viewer")
+        .map((e) => send(b, e, ctx)),
+    );
+
+    expect(results.map((r) => r.status)).toEqual(results.map(() => 403));
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("a session cookie invalidated by logout cannot reach any workspace endpoint", async () => {
+    await request(app).post("/auth/logout").set("Cookie", a.cookie);
+    const before = await snapshot();
+
+    for (const e of endpoints) {
+      const res = await send(a, e, ctx);
+      expect(res.status, label(e)).toBe(401);
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+});

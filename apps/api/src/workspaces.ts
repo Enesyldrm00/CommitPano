@@ -2,9 +2,9 @@ import type { Role } from "@commitpano/shared";
 import { Router } from "express";
 import { z } from "zod";
 import { loadMembership, notFound, requireRole } from "./access.js";
-import { isUniqueViolation, prisma } from "./db.js";
+import { isForeignKeyViolation, isUniqueViolation, prisma } from "./db.js";
 import { HttpError } from "./errors.js";
-import { requireAuth } from "./session.js";
+import { logOut, requireAuth } from "./session.js";
 import { parse } from "./validate.js";
 
 export const workspacesRouter = Router();
@@ -79,6 +79,12 @@ workspacesRouter.post("/workspaces", async (req, res) => {
   } catch (err) {
     // Slug'ı önceden sorgulamak yarışa açık olurdu; unique kısıtı tek doğru kaynak.
     if (isUniqueViolation(err)) throw slugTaken();
+    // Oturumdaki kullanıcı silinmiş: üyelik bağlanacak satırı bulamaz. /me gibi
+    // oturumu silip 401 döner.
+    if (isForeignKeyViolation(err)) {
+      await logOut(req, res);
+      throw new HttpError(401, "UNAUTHORIZED", "Oturum açmanız gerekiyor");
+    }
     throw err;
   }
 });

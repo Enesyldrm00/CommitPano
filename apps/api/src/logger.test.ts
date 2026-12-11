@@ -4,7 +4,7 @@ import { pinoHttp } from "pino-http";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
-import { logger } from "./logger.js";
+import { logger, redactUrl } from "./logger.js";
 
 // Testlerde logger "silent"; redact'ı sınamak için seviyeyi geçici olarak açıp
 // pino'nun yazdığı hedefi (stream) dinliyoruz. Hiçbir şey terminale basılmaz.
@@ -73,5 +73,47 @@ describe("log redaction", () => {
     expect(lines).toHaveLength(2);
     expect(output()).not.toMatch(/gizli-1|gizli-2|gizli-3/);
     expect(output()).toContain("[Redacted]");
+  });
+});
+
+describe("URL redaction", () => {
+  it.each([
+    ["/invites/abc_DEF-123/accept", "/invites/[Redacted]/accept"],
+    [
+      "/auth/github/callback?code=gizli-kod&state=gizli-state",
+      "/auth/github/callback?code=[Redacted]&state=[Redacted]",
+    ],
+    [
+      "/auth/github/callback?state=s#x",
+      "/auth/github/callback?state=[Redacted]#x",
+    ],
+    ["/workspaces?decode=1", "/workspaces?decode=1"],
+    ["/workspaces/42/members", "/workspaces/42/members"],
+    ["/INVITES/abc/accept", "/invites/[Redacted]/accept"],
+  ])("%s", (url, expected) => {
+    expect(redactUrl(url)).toBe(expected);
+  });
+
+  it("request log does not contain the invite token", async () => {
+    const token = "gizli-davet-tokeni-1234567890abcdefghijklmno";
+    await request(createApp()).post(`/invites/${token}/accept`);
+
+    await vi.waitFor(() => expect(lines.length).toBeGreaterThan(0));
+    const entry = JSON.parse(lines.find((l) => l.includes('"req"'))!);
+
+    expect(entry.req.url).toBe("/invites/[Redacted]/accept");
+    expect(output()).not.toContain(token);
+  });
+
+  it("request log does not contain OAuth code or state (url, query or params)", async () => {
+    await request(createApp()).get(
+      "/auth/github/callback?code=gizli-kod-123&state=gizli-state-456",
+    );
+
+    await vi.waitFor(() => expect(lines.length).toBeGreaterThan(0));
+    const entry = JSON.parse(lines.find((l) => l.includes('"req"'))!);
+
+    expect(entry.req.query).toBeUndefined();
+    expect(output()).not.toMatch(/gizli-kod-123|gizli-state-456/);
   });
 });

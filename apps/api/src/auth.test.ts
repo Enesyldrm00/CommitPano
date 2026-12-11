@@ -358,3 +358,124 @@ describe("POST /auth/logout", () => {
     );
   });
 });
+
+// Faz 1 sonu uç durumları.
+describe("session fixation and session switching", () => {
+  it("registering while holding another user's session issues a new session id and kills the old one", async () => {
+    const before = cookieOf(await register(valid));
+
+    const res = await request(app)
+      .post("/auth/register")
+      .set("Cookie", before)
+      .send({ ...valid, email: "mehmet@example.com", name: "Mehmet" });
+
+    expect(res.status).toBe(201);
+    const after = cookieOf(res);
+    expect(after).not.toBe(before);
+    expect((await request(app).get("/me").set("Cookie", before)).status).toBe(
+      401,
+    );
+    const me = await request(app).get("/me").set("Cookie", after);
+    expect(me.body.user.email).toBe("mehmet@example.com");
+  });
+
+  it("an attacker-planted pre-auth session (from GET /auth/github) is replaced on login", async () => {
+    await register(valid);
+    // Saldırgan bir oturum başlatıp çerezini kurbana yerleştirir.
+    const planted = cookieOf(await request(app).get("/auth/github"));
+
+    const res = await request(app)
+      .post("/auth/login")
+      .set("Cookie", planted)
+      .send({ email: valid.email, password: valid.password });
+
+    expect(res.status).toBe(200);
+    expect(cookieOf(res)).not.toBe(planted);
+    // Saldırganın elindeki çerez kurbanın oturumunu açmıyor.
+    expect((await request(app).get("/me").set("Cookie", planted)).status).toBe(
+      401,
+    );
+  });
+
+  it("failed login with an existing session keeps that session intact", async () => {
+    const cookie = cookieOf(await register(valid));
+
+    const res = await request(app)
+      .post("/auth/login")
+      .set("Cookie", cookie)
+      .send({ email: valid.email, password: "yanlis-sifre" });
+
+    expect(res.status).toBe(401);
+    expect((await request(app).get("/me").set("Cookie", cookie)).status).toBe(
+      200,
+    );
+  });
+
+  it("logging out twice with the same cookie is 204 both times", async () => {
+    const cookie = cookieOf(await register(valid));
+
+    const first = await request(app).post("/auth/logout").set("Cookie", cookie);
+    const second = await request(app)
+      .post("/auth/logout")
+      .set("Cookie", cookie);
+
+    expect([first.status, second.status]).toEqual([204, 204]);
+  });
+
+  it("the old cookie stays invalid after logging in again", async () => {
+    const old = cookieOf(await register(valid));
+    await request(app).post("/auth/logout").set("Cookie", old);
+
+    await login({ email: valid.email, password: valid.password });
+
+    expect((await request(app).get("/me").set("Cookie", old)).status).toBe(401);
+  });
+});
+
+describe("registration boundary values", () => {
+  it("accepts a 100-char name and rejects 101 chars", async () => {
+    expect((await register({ ...valid, name: "a".repeat(100) })).status).toBe(
+      201,
+    );
+
+    const res = await register({
+      ...valid,
+      email: "mehmet@example.com",
+      name: "a".repeat(101),
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0].path).toBe("name");
+  });
+
+  it("accepts a 256-char password", async () => {
+    expect(
+      (await register({ ...valid, password: "a".repeat(256) })).status,
+    ).toBe(201);
+  });
+
+  it("rejects an email longer than 254 chars", async () => {
+    const res = await register({
+      ...valid,
+      email: `${"a".repeat(64)}@${"b".repeat(186)}.com`,
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0].path).toBe("email");
+  });
+
+  it("ignores a client-supplied username and passwordHash", async () => {
+    const res = await register({
+      ...valid,
+      username: "admin",
+      passwordHash: "$argon2id$v=19$m=1,t=1,p=1$x$y",
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.user.username).toBe("ayse");
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { email: valid.email },
+    });
+    expect(user.passwordHash).not.toBe("$argon2id$v=19$m=1,t=1,p=1$x$y");
+  });
+});
