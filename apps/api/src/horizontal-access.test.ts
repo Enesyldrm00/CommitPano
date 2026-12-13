@@ -12,7 +12,13 @@ import { prisma } from "./db.js";
 const app = createApp();
 
 type Method = "get" | "post" | "patch" | "delete";
-type Ctx = { workspaceId: string; memberId: string };
+type Ctx = {
+  workspaceId: string;
+  memberId: string;
+  projectId: string;
+  labelId: string;
+  issueId: string;
+};
 type Endpoint = {
   method: Method;
   path: (c: Ctx) => string;
@@ -60,10 +66,92 @@ const endpoints: Endpoint[] = [
     body: { role: "member" },
     minRole: "admin",
   },
+  {
+    method: "get",
+    path: (c) => `/workspaces/${c.workspaceId}/projects`,
+    minRole: "viewer",
+  },
+  {
+    method: "post",
+    path: (c) => `/workspaces/${c.workspaceId}/projects`,
+    body: { name: "Sızma", key: "HACK" },
+    minRole: "admin",
+  },
+  {
+    method: "get",
+    path: (c) => `/projects/${c.projectId}`,
+    minRole: "viewer",
+  },
+  {
+    method: "patch",
+    path: (c) => `/projects/${c.projectId}`,
+    body: { name: "Ele geçirildi" },
+    minRole: "admin",
+  },
+  {
+    method: "delete",
+    path: (c) => `/projects/${c.projectId}`,
+    minRole: "admin",
+  },
+  {
+    method: "get",
+    path: (c) => `/projects/${c.projectId}/labels`,
+    minRole: "viewer",
+  },
+  {
+    method: "post",
+    path: (c) => `/projects/${c.projectId}/labels`,
+    body: { name: "sızma", color: "#000000" },
+    minRole: "member",
+  },
+  {
+    method: "patch",
+    path: (c) => `/labels/${c.labelId}`,
+    body: { name: "ele-gecirildi" },
+    minRole: "member",
+  },
+  {
+    method: "delete",
+    path: (c) => `/labels/${c.labelId}`,
+    minRole: "member",
+  },
+  {
+    method: "get",
+    path: (c) => `/projects/${c.projectId}/issues`,
+    minRole: "viewer",
+  },
+  {
+    method: "post",
+    path: (c) => `/projects/${c.projectId}/issues`,
+    body: { title: "Sızma" },
+    minRole: "member",
+  },
+  {
+    method: "get",
+    path: (c) => `/issues/${c.issueId}`,
+    minRole: "viewer",
+  },
+  {
+    method: "patch",
+    path: (c) => `/issues/${c.issueId}`,
+    body: { title: "Ele geçirildi" },
+    minRole: "member",
+  },
+  {
+    method: "delete",
+    path: (c) => `/issues/${c.issueId}`,
+    minRole: "member",
+  },
 ];
 
 const label = (e: Endpoint) =>
-  `${e.method.toUpperCase()} ${e.path({ workspaceId: ":id", memberId: ":userId" })}`;
+  `${e.method.toUpperCase()} ${e.path({
+    workspaceId: ":id",
+    memberId: ":userId",
+    projectId: ":id",
+    labelId: ":id",
+    issueId: ":id",
+  })}`;
 
 function send(user: TestUser, e: Endpoint, ctx: Ctx) {
   const req = request(app)[e.method](e.path(ctx)).set("Cookie", user.cookie);
@@ -91,6 +179,10 @@ async function snapshot() {
       orderBy: [{ workspaceId: "asc" }, { userId: "asc" }],
     }),
     invites: await prisma.invite.count(),
+    projects: await prisma.project.findMany({ orderBy: { id: "asc" } }),
+    labels: await prisma.label.findMany({ orderBy: { id: "asc" } }),
+    issues: await prisma.issue.findMany({ orderBy: { id: "asc" } }),
+    issueLabels: await prisma.issueLabel.count(),
   };
 }
 
@@ -103,7 +195,28 @@ beforeEach(async () => {
   await prisma.membership.create({
     data: { workspaceId, userId: uye.id, role: "member" },
   });
-  ctx = { workspaceId, memberId: uye.id };
+  const project = await prisma.project.create({
+    data: { workspaceId, name: "Web", key: "WEB" },
+  });
+  const bug = await prisma.label.create({
+    data: { projectId: project.id, name: "bug", color: "#ff0000" },
+  });
+  const issue = await prisma.issue.create({
+    data: {
+      projectId: project.id,
+      number: 1,
+      title: "Görev",
+      rank: "V",
+      createdById: a.id,
+    },
+  });
+  ctx = {
+    issueId: issue.id,
+    workspaceId,
+    memberId: uye.id,
+    projectId: project.id,
+    labelId: bug.id,
+  };
 });
 
 describe("başka çalışma alanının kaynakları → 404, hiçbir şey değişmez", () => {
@@ -185,9 +298,13 @@ describe("malformed ids → 404 on every workspace endpoint, nothing changes", (
   it.each(cases)("%s", async (_, e, bad) => {
     const before = await snapshot();
 
+    // Yoldaki ID hangisiyse (çalışma alanı ya da proje) bozuk olsun.
     const res = await send(a, e, {
       workspaceId: encodeURIComponent(bad),
       memberId: ctx.memberId,
+      projectId: encodeURIComponent(bad),
+      labelId: encodeURIComponent(bad),
+      issueId: encodeURIComponent(bad),
     });
 
     expect(res.status).toBe(404);
@@ -196,17 +313,22 @@ describe("malformed ids → 404 on every workspace endpoint, nothing changes", (
   });
 
   const memberEndpoints = endpoints.filter((e) =>
-    e.path({ workspaceId: "w", memberId: "m" }).includes("/members/"),
+    e
+      .path({
+        workspaceId: "w",
+        memberId: "m",
+        projectId: "p",
+        labelId: "l",
+        issueId: "i",
+      })
+      .includes("/members/"),
   );
   it.each(memberEndpoints.map((e) => [label(e), e] as const))(
     "%s with malformed member id returns 404 for the owner",
     async (_, e) => {
       const before = await snapshot();
 
-      const res = await send(a, e, {
-        workspaceId: ctx.workspaceId,
-        memberId: "not-a-uuid",
-      });
+      const res = await send(a, e, { ...ctx, memberId: "not-a-uuid" });
 
       expect(res.status).toBe(404);
       expect(await snapshot()).toEqual(before);

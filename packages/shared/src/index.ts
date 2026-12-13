@@ -24,6 +24,9 @@ export type IssuePriority = (typeof ISSUE_PRIORITIES)[number];
 // Roller ve rol kuralları (ROADMAP Bölüm 6).
 export * from "./roles.ts";
 
+// Kanban sıralaması (fractional indexing).
+export * from "./ranking/index.ts";
+
 export const ACTIVITY_TYPES = [
   "issue_created",
   "status_changed",

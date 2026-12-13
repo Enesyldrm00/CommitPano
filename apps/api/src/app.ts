@@ -8,9 +8,12 @@ import { errorHandler, notFoundHandler } from "./errors.js";
 import { githubAuthRouter } from "./github-auth.js";
 import { healthRouter } from "./health.js";
 import { invitesRouter } from "./invites.js";
+import { issuesRouter } from "./issues.js";
+import { labelsRouter } from "./labels.js";
 import { logger, redactUrl } from "./logger.js";
 import { meRouter } from "./me.js";
 import { membersRouter } from "./members.js";
+import { projectsRouter } from "./projects.js";
 import { sessionMiddleware } from "./session.js";
 import { workspacesRouter } from "./workspaces.js";
 
@@ -58,6 +61,9 @@ export function createApp() {
   app.use(workspacesRouter);
   app.use(membersRouter);
   app.use(invitesRouter);
+  app.use(projectsRouter);
+  app.use(labelsRouter);
+  app.use(issuesRouter);
 
   // Sıra önemli: 404 tüm route'lardan sonra, hata işleyici en sonda.
   app.use(notFoundHandler);

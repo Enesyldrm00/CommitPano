@@ -21,6 +21,13 @@ export function isUniqueViolation(err: unknown): boolean {
   );
 }
 
+// update/delete edilecek satır yok (ör. arada başka bir istek silmiş). Prisma kodu P2025.
+export function isRecordNotFound(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025"
+  );
+}
+
 // Yabancı anahtar ihlali: bağlanılan satır yok (ör. arada silinmiş). Prisma kodu P2003.
 export function isForeignKeyViolation(err: unknown): boolean {
   return (

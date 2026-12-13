@@ -1,8 +1,9 @@
 import { hasRole, type Role } from "@commitpano/shared";
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
 import { z } from "zod";
 import { prisma } from "./db.js";
 import { HttpError } from "./errors.js";
+import type { Prisma } from "./generated/prisma/client.js";
 
 // Yetki katmanı (ROADMAP Bölüm 6): üye değilse 404, rolü yetmiyorsa 403.
 
@@ -13,6 +14,12 @@ declare global {
     interface Request {
       // loadMembership'in yüklediği, oturumdaki kullanıcının bu çalışma alanındaki üyeliği.
       membership?: { workspaceId: string; userId: string; role: Role };
+      // loadProjectMembership'in doğruladığı (UUID, üyesi olunan) proje ID'si.
+      projectId?: string;
+      // loadLabelMembership'in doğruladığı etiket ID'si.
+      labelId?: string;
+      // loadIssueMembership'in doğruladığı görev ID'si.
+      issueId?: string;
     }
   }
 }
@@ -29,22 +36,64 @@ export function isUuid(value: unknown): value is string {
   return uuid.safeParse(value).success;
 }
 
-// Oturumdaki kullanıcının `:id` parametresindeki çalışma alanındaki üyeliğini yükler.
-// requireAuth'tan sonra çalışır. Rol oturumdan değil her istekte veritabanından okunur:
-// rolü düşürülen ya da çıkarılan kişi eski yetkisiyle devam edemez.
-export const loadMembership: RequestHandler = async (req, _res, next) => {
-  const workspaceId = req.params.id;
-  if (!isUuid(workspaceId)) throw notFound();
-
-  const membership = await prisma.membership.findUnique({
-    where: {
-      userId_workspaceId: { userId: req.session.userId!, workspaceId },
-    },
+// Oturumdaki kullanıcının, `where`'e uyan çalışma alanındaki üyeliğini req.membership'e yazar;
+// yoksa 404. Rol oturumdan değil her istekte veritabanından okunur: rolü düşürülen
+// ya da çıkarılan kişi eski yetkisiyle devam edemez.
+async function attachMembership(
+  req: Request,
+  where: Prisma.MembershipWhereInput,
+): Promise<void> {
+  const membership = await prisma.membership.findFirst({
+    where: { ...where, userId: req.session.userId! },
     select: { workspaceId: true, userId: true, role: true },
   });
   if (!membership) throw notFound();
-
   req.membership = membership;
+}
+
+// `:id` bir çalışma alanı ID'si. requireAuth'tan sonra çalışır.
+export const loadMembership: RequestHandler = async (req, _res, next) => {
+  const workspaceId = req.params.id;
+  if (!isUuid(workspaceId)) throw notFound();
+  await attachMembership(req, { workspaceId });
+  next();
+};
+
+// `:id` bir proje ID'si: üyelik, projenin bağlı olduğu çalışma alanında aranır.
+// Tek sorgu: proje yoksa da, başka çalışma alanındaysa da sonuç aynı (404).
+export const loadProjectMembership: RequestHandler = async (
+  req,
+  _res,
+  next,
+) => {
+  const projectId = req.params.id;
+  if (!isUuid(projectId)) throw notFound();
+  await attachMembership(req, {
+    workspace: { projects: { some: { id: projectId } } },
+  });
+  req.projectId = projectId;
+  next();
+};
+
+// `:id` bir etiket ID'si: etiket → proje → çalışma alanı üyeliği, yine tek sorgu.
+export const loadLabelMembership: RequestHandler = async (req, _res, next) => {
+  const labelId = req.params.id;
+  if (!isUuid(labelId)) throw notFound();
+  await attachMembership(req, {
+    workspace: { projects: { some: { labels: { some: { id: labelId } } } } },
+  });
+  req.labelId = labelId;
+  next();
+};
+
+// `:id` bir görev ID'si: görev → proje → çalışma alanı üyeliği, tek sorgu.
+export const loadIssueMembership: RequestHandler = async (req, _res, next) => {
+  const issueId = req.params.id;
+  if (!isUuid(issueId)) throw notFound();
+  await attachMembership(req, {
+    workspace: { projects: { some: { issues: { some: { id: issueId } } } } },
+  });
+  req.issueId = issueId;
   next();
 };
 
