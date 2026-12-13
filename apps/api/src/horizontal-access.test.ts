@@ -18,6 +18,7 @@ type Ctx = {
   projectId: string;
   labelId: string;
   issueId: string;
+  commentId: string;
 };
 type Endpoint = {
   method: Method;
@@ -148,6 +149,30 @@ const endpoints: Endpoint[] = [
     body: { status: "done", afterId: null, beforeId: null },
     minRole: "member",
   },
+  {
+    method: "get",
+    path: (c) => `/issues/${c.issueId}/comments`,
+    minRole: "viewer",
+  },
+  {
+    method: "post",
+    path: (c) => `/issues/${c.issueId}/comments`,
+    body: { body: "Sızma" },
+    minRole: "member",
+  },
+  // Hedef yorumu üye yazdı; B ve rolü yetmeyenler yazar değil, ama 404/403 yazar
+  // kontrolünden önce gelmeli.
+  {
+    method: "patch",
+    path: (c) => `/comments/${c.commentId}`,
+    body: { body: "Ele geçirildi" },
+    minRole: "member",
+  },
+  {
+    method: "delete",
+    path: (c) => `/comments/${c.commentId}`,
+    minRole: "member",
+  },
 ];
 
 const label = (e: Endpoint) =>
@@ -157,6 +182,7 @@ const label = (e: Endpoint) =>
     projectId: ":id",
     labelId: ":id",
     issueId: ":id",
+    commentId: ":id",
   })}`;
 
 function send(user: TestUser, e: Endpoint, ctx: Ctx) {
@@ -189,6 +215,7 @@ async function snapshot() {
     labels: await prisma.label.findMany({ orderBy: { id: "asc" } }),
     issues: await prisma.issue.findMany({ orderBy: { id: "asc" } }),
     issueLabels: await prisma.issueLabel.count(),
+    comments: await prisma.comment.findMany({ orderBy: { id: "asc" } }),
   };
 }
 
@@ -216,8 +243,12 @@ beforeEach(async () => {
       createdById: a.id,
     },
   });
+  const comment = await prisma.comment.create({
+    data: { issueId: issue.id, authorId: uye.id, body: "Yorum" },
+  });
   ctx = {
     issueId: issue.id,
+    commentId: comment.id,
     workspaceId,
     memberId: uye.id,
     projectId: project.id,
@@ -311,6 +342,7 @@ describe("malformed ids → 404 on every workspace endpoint, nothing changes", (
       projectId: encodeURIComponent(bad),
       labelId: encodeURIComponent(bad),
       issueId: encodeURIComponent(bad),
+      commentId: encodeURIComponent(bad),
     });
 
     expect(res.status).toBe(404);
@@ -326,6 +358,7 @@ describe("malformed ids → 404 on every workspace endpoint, nothing changes", (
         projectId: "p",
         labelId: "l",
         issueId: "i",
+        commentId: "c",
       })
       .includes("/members/"),
   );

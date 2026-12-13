@@ -5,6 +5,7 @@ import { ISSUE_STATUSES } from "@commitpano/shared";
 import {
   closestCorners,
   DndContext,
+  KeyboardCode,
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
@@ -64,12 +65,14 @@ export function KanbanBoard({
   labels,
   members,
   canEdit,
+  onOpenIssue,
 }: {
   project: Project;
   issues: Issue[];
   labels: Label[];
   members: Member[];
   canEdit: boolean;
+  onOpenIssue: (id: string) => void;
 }) {
   const queryClient = useQueryClient();
   const issuesKey = projectKeys.issues(project.id);
@@ -101,10 +104,16 @@ export function KanbanBoard({
   );
 
   const sensors = useSensors(
-    // 5 piksel hareket etmeden sürükleme başlamaz: karta tıklamak (ileride detay paneli) mümkün kalsın.
+    // 5 piksel hareket etmeden sürükleme başlamaz: karta tıklamak detay panelini açar.
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    // Klavyede Space kartı alır/bırakır; Enter (varsayılanda o da alıyordu) detay panelini açar.
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: {
+        start: [KeyboardCode.Space],
+        cancel: [KeyboardCode.Esc],
+        end: [KeyboardCode.Space, KeyboardCode.Tab],
+      },
     }),
   );
 
@@ -253,7 +262,7 @@ export function KanbanBoard({
           announcements,
           screenReaderInstructions: {
             draggable:
-              "Kartı almak için boşluk ya da Enter'a basın. Ok tuşlarıyla taşıyın; bırakmak için tekrar boşluk ya da Enter, iptal için Escape.",
+              "Görevi açmak için Enter'a basın. Kartı almak için boşluk tuşuna basın; ok tuşlarıyla taşıyın, bırakmak için tekrar boşluk, iptal için Escape.",
           },
         }}
       >
@@ -275,6 +284,8 @@ export function KanbanBoard({
                         // Önceki taşıma sunucuda bitmeden yenisi başlamasın: komşular
                         // sunucuda henüz eski yerinde olabilir.
                         disabled={!canEdit || move.isPending}
+                        // Sürükleme sürerken Enter paneli açmasın.
+                        onOpen={() => activeId === null && onOpenIssue(id)}
                         {...cardData(issue)}
                       />,
                     ]

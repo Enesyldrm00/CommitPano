@@ -94,12 +94,13 @@ function Avatar({ member }: { member: Member }) {
   );
 }
 
-// Panodaki sürüklenebilir kart. Klavyeyle de taşınır: odaklanıp boşluk/Enter ile alınır,
-// ok tuşlarıyla gezilir (dnd-kit'in KeyboardSensor'ı).
+// Panodaki sürüklenebilir kart. Tıklayınca ya da Enter'la detay paneli açılır. Klavyeyle
+// de taşınır: odaklanıp boşlukla alınır, ok tuşlarıyla gezilir (dnd-kit'in KeyboardSensor'ı).
 export function SortableIssueCard({
   disabled,
+  onOpen,
   ...data
-}: CardData & { disabled: boolean }) {
+}: CardData & { disabled: boolean; onOpen: () => void }) {
   const {
     attributes,
     listeners,
@@ -123,11 +124,20 @@ export function SortableIssueCard({
       <IssueCardView
         {...data}
         {...attributes}
+        // dnd-kit sürükleme kapalıyken (viewer) kartı aria-disabled yapıyor; ama kart
+        // hâlâ tıklanınca paneli açıyor. Kapalı olan sadece sürükleme.
+        aria-disabled={undefined}
         {...listeners}
+        // Sürükleme bırakılınca click oluşmaz (imleç DragOverlay'in üstünde bırakılıyor).
+        onClick={onOpen}
+        // Capture: listeners'taki dnd-kit onKeyDown'ı (boşlukla alma) ezilmesin.
+        onKeyDownCapture={(event) => {
+          if (event.key === "Enter") onOpen();
+        }}
         aria-label={`${issueKey(data.projectKey, data.issue.number)} ${data.issue.title}`}
         className={cn(
           "outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-          !disabled && "cursor-grab",
+          disabled ? "cursor-pointer" : "cursor-grab",
         )}
       />
     </li>

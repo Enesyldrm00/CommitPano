@@ -1,17 +1,25 @@
 "use client";
 
 import { hasRole } from "@commitpano/shared";
-import { useParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { KanbanBoard } from "@/components/board/kanban-board";
+import { IssuePanel } from "@/components/issue/issue-panel";
+import { useMe } from "@/lib/auth";
 import { useIssues, useLabels, useProject } from "@/lib/projects";
 import { useMembers, useWorkspace } from "@/lib/workspaces";
 
-// Proje sayfası: Kanban panosu.
+// Proje sayfası: Kanban panosu. ?issue=<id> varsa görev detay paneli de açık:
+// link paylaşılabilir, geri tuşu paneli kapatır.
+// useSearchParams: layout'taki <Suspense> sınırının içinde.
 export default function ProjectPage() {
   const { workspaceId, projectId } = useParams<{
     workspaceId: string;
     projectId: string;
   }>();
+  const router = useRouter();
+  const openIssueId = useSearchParams().get("issue");
+  const basePath = `/w/${encodeURIComponent(workspaceId)}/p/${encodeURIComponent(projectId)}`;
+  const me = useMe();
   const workspace = useWorkspace(workspaceId);
   const project = useProject(projectId);
   const issues = useIssues(projectId);
@@ -34,7 +42,8 @@ export default function ProjectPage() {
     !project.data ||
     !issues.data ||
     !labels.data ||
-    !members.data
+    !members.data ||
+    !me.data
   ) {
     return <p className="text-sm text-muted-foreground">Yükleniyor…</p>;
   }
@@ -64,7 +73,23 @@ export default function ProjectPage() {
         members={members.data}
         // Viewer panoyu görür ama kart taşıyamaz, görev ekleyemez (API de 403 döner).
         canEdit={hasRole(workspace.data.role, "member")}
+        onOpenIssue={(id) =>
+          router.push(`${basePath}?issue=${encodeURIComponent(id)}`, {
+            scroll: false,
+          })
+        }
       />
+      {openIssueId && (
+        <IssuePanel
+          issue={issues.data.find((i) => i.id === openIssueId)}
+          project={project.data}
+          labels={labels.data}
+          members={members.data}
+          meId={me.data.id}
+          role={workspace.data.role}
+          onClose={() => router.push(basePath, { scroll: false })}
+        />
+      )}
     </div>
   );
 }

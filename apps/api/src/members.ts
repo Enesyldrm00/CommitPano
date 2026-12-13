@@ -6,7 +6,13 @@ import {
 } from "@commitpano/shared";
 import { Router } from "express";
 import { z } from "zod";
-import { isUuid, loadMembership, notFound, requireRole } from "./access.js";
+import {
+  forbidden,
+  isUuid,
+  loadMembership,
+  notFound,
+  requireRole,
+} from "./access.js";
 import { prisma } from "./db.js";
 import { HttpError } from "./errors.js";
 import type { Prisma } from "./generated/prisma/client.js";
@@ -66,7 +72,7 @@ async function readMemberState(
 
 function assertAllowed(result: MemberChangeResult): void {
   if (result === "forbidden") {
-    throw new HttpError(403, "FORBIDDEN", "Bu işlem için yetkiniz yok");
+    throw forbidden();
   }
   if (result === "last_owner") {
     throw new HttpError(

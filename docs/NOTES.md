@@ -61,6 +61,26 @@
 - `reviewer`: `query` alanından sızıntının sürdüğünü yakaladı (sadece `url` maskelenmişti); düzeltildi, testleri sıkılaştırıldı.
 - Son durum: shared 27, API 421, web 79 test.
 
+## Faz 2 — Projeler ve Kanban
+
+**Ne yapıldı**
+
+- **Projeler:** CRUD; önek (`key`) `^[A-Z][A-Z0-9]{1,4}$`, çalışma alanında unique, oluşturulduktan sonra değiştirilemez (commit referansları bozulmasın).
+- **Görevler:** CRUD; numara proje satırındaki sayaçtan atomik `UPDATE ... RETURNING` ile (20 paralel oluşturmada 1..20, testli). Atanan kişi çalışma alanı üyesi olmalı. Etiketler `PATCH /issues/:id` içinde `labelIds` ile, hepsi aynı projeden.
+- **Sıralama:** fractional indexing (`keyBetween`, base62, `packages/shared/src/ranking`), kolon `COLLATE "C"`; JS `<` ile `ORDER BY rank`'ın aynı sırayı verdiği testli (ADR-0003).
+- **Taşıma:** `POST /issues/:id/move`; rank'ı sunucu hesaplar, komşular aynı proje ve sütunda olmalı (400), bitişik değilse pano eski (409). Proje satırı kilitleniyor; `done`'a girerken `closedAt`.
+- **Yorumlar:** `GET/POST /issues/:id/comments`, `PATCH/DELETE /comments/:id`. Düzenlemeyi sadece yazan (member+), silmeyi yazan ya da admin+ yapar; `editedAt`.
+- **Markdown güvenliği:** `Markdown` bileşeni: react-markdown (`skipHtml`) + rehype-sanitize; `dangerouslySetInnerHTML` yok. Bileşen testi `renderToStaticMarkup` ile (jsdom yok).
+- **Web:** Kanban panosu (5 sütun, dnd-kit, fare ve klavye, Türkçe ekran okuyucu duyuruları), sütun başında hızlı ekleme, görev detay paneli (`?issue=<id>`, shadcn Sheet): başlık, açıklama (Yaz/Önizle), öncelik, atanan, etiketler, yorumlar.
+- **Testler:** shared 51, API 687, web 126. Yatay yetki tablosu proje, etiket, görev, taşıma ve yorum uçlarını da kapsıyor.
+
+**Kırılgan noktalar**
+
+- Panelde değişiklikler iyimser değil: seçici ve checkbox sunucu yanıtını bekliyor (Faz 3'te iyimser güncelleme). Aynı görevi iki kişi aynı anda düzenlerse son yazan kazanır, diğerinin ekranı sayfa yenilenene kadar eski kalır (Faz 3 canlı güncelleme).
+- Görev paneli görevi panonun önbelleğinden okuyor; panonun yüklü olmadığı bir yerden (ör. arama sonucu, Faz 5) açılacaksa `GET /issues/:id` ile ayrı çekmek gerekecek.
+- Yorum yazarı çalışma alanından çıkarılırsa yorumları kalıyor ve adı görünmeye devam ediyor (kullanıcı silme kapsam dışı).
+- `next dev`'de "Could not validate that a segment in your UI has instant navigation" konsol hatası sürüyor (Faz 1 sayfalarında da var; `next build` temiz). Henüz ele alınmadı.
+
 ## Kararlar
 
 Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
@@ -202,3 +222,12 @@ Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
 - **Görevde atanan kişinin avatarı `<img>`, `next/image` değil:** GitHub'dan gelen küçük bir resim; `next/image` uzak alan adı ayarı ve optimizasyon sunucusu ister, kazancı yok.
 - **Pano tarayıcıda denendi (2026-12-13, Chrome, playwright-core ile, repoya eklenmeden):** Hızlı ekleme, fareyle sütunlar arası ve sütun içi taşıma, klavyeyle taşıma (boşluk, ok, boşluk); sayfa yenilenince sıra aynı. Sunucu 500 dönünce kart eski yerine dönüyor ve "Kart taşınamadı" uyarısı çıkıyor. Faz 6'daki Playwright e2e testi bunu kalıcı hâle getirecek.
 - **Commit noktası 2 reviewer düzeltmeleri:** Taşıma hatasında her durumda liste yeniden çekiliyor (komşu başka sütuna taşındıysa sunucu 400 döner, eski panoyla tekrar denemek hep aynı hatayı verirdi). Önceki taşıma bitmeden yeni sürükleme kapalı (`move.isPending`). Sürükleme sürerken önbellekten panoya senkron yapılmıyor (önizleme zıplamasın). dnd-kit'in `role="button"` öznitelikleri `li`'den içteki karta taşındı (liste anlamı bozulmasın). Duyurularda sıra bilgisi var ("Yapılacak sütununda, 2/3. sırada"). URL'deki çalışma alanı projeninkiyle uyuşmazsa "Kaynak bulunamadı". Tarayıcıda dolu sütuna 4 farklı bırakmada önizleme ile sonuç aynı çıktı.
+- **Yorumda yazar kontrolü handler'da, üyelik middleware'de:** `loadCommentMembership` (yorum → görev → proje → çalışma alanı, tek sorgu) önce çalışıyor; başka çalışma alanından gelen yazarlık bilgisine hiç ulaşmadan 404 alıyor. Yazar/rol kontrolü ondan sonra (403). Sıra ters olsaydı 403 ile 404 farkı yorumun varlığını sızdırırdı.
+- **Viewer'a düşürülen yazar kendi yorumunu düzenleyemez/silemez:** Bölüm 6'da "kendi yorumunu düzenleme/silme" member+ sütununda. Owner bile başkasının yorumunu düzenleyemez (sadece silebilir): yorum yazanın sözü, içeriği başkası değiştirmemeli.
+- **Markdown: `skipHtml` + rehype-sanitize, ikisi birden:** react-markdown ham HTML'i zaten render etmiyor ve `javascript:` linkini `defaultUrlTransform` ile düşürüyor. rehype-sanitize ikinci katman: ileride bir plugin (ör. GFM, kod vurgulama) eklense bile çıktı GitHub'ın izin listesine göre temizleniyor. Dürüst not (reviewer): bugünkü testlerdeki tüm vakaları ilk katman zaten yakalıyor; sanitize satırı silinse testler yine geçer. Yani sanitize şu an yedek katman, testi dolaylı. Bileşene sadece test için `urlTransform` prop'u açmak buna değmedi.
+- **Bileşen testi jsdom'suz (`renderToStaticMarkup`):** XSS testinin sorusu "tarayıcıya giden HTML'de tehlikeli etiket/öznitelik var mı"; bunun için DOM ortamı gerekmiyor. Ek bağımlılık yok, test hızlı. Etkileşim testleri Faz 6'da Playwright ile.
+- **Görev paneli URL'de (`?issue=<id>`), ayrı sayfa değil:** Pano arkada kalıyor; link paylaşılabiliyor; geri tuşu paneli kapatıyor. shadcn Sheet (Base UI Dialog): odak tuzağı, Escape, `aria-modal` hazır.
+- **Klavyede Enter paneli açar, Space kartı alır:** dnd-kit varsayılanında ikisi de kartı alıyordu. Kart `role="button"`; Enter'ın "aç" olması beklenen davranış. Sürükleme sürerken Enter paneli açmıyor. Viewer'da dnd-kit'in koyduğu `aria-disabled` kaldırıldı: kapalı olan sürükleme, kart değil (tarayıcı denemesinde yakalandı).
+- **Panel ve yorumlar tarayıcıda denendi (2026-12-13, Chrome, playwright-core ile, repoya eklenmeden):** tıklayınca/Enter'la açılma, başlık/öncelik/atanan/etiket/açıklama kaydı, XSS içerikli açıklama ve yorum (çalışmadı), yorum düzenleme/silme, Escape, doğrudan link, olmayan görev, Space ile taşıma, viewer'ın salt okunur görünümü: 16/16.
+- **Yorum gövdesi kırpılmıyor:** `trim()` baştaki girintiyi de siliyordu; Markdown'da 4 boşluk kod bloğu demek (reviewer). Sadece "tamamı boşluk mu" kontrol ediliyor. Görev açıklaması da kırpılmadan saklanıyor.
+- **Commit noktası 3 reviewer düzeltmeleri:** `forbidden()` `access.ts`'e taşındı (üç kopyaydı). Yorum düzenleme/silme hata verince liste yeniden çekiliyor (başka yerde silinmiş yorum listede kalmasın). Testlere görev silmede 204, viewer'ın başkasının yorumunu silememesi ve girintinin korunması eklendi.

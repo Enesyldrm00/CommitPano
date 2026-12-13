@@ -20,6 +20,8 @@ declare global {
       labelId?: string;
       // loadIssueMembership'in doğruladığı görev ID'si.
       issueId?: string;
+      // loadCommentMembership'in doğruladığı yorum ID'si.
+      commentId?: string;
     }
   }
 }
@@ -27,6 +29,10 @@ declare global {
 // Kaynağın varlığı sızmasın: "yok" ile "üye değilsin" aynı yanıt.
 export function notFound(): HttpError {
   return new HttpError(404, "NOT_FOUND", "Kaynak bulunamadı");
+}
+
+export function forbidden(): HttpError {
+  return new HttpError(403, "FORBIDDEN", "Bu işlem için yetkiniz yok");
 }
 
 // Geçersiz UUID de 404: öyle bir kaynak olamaz; 400 dönmek ID biçimi hakkında
@@ -97,6 +103,25 @@ export const loadIssueMembership: RequestHandler = async (req, _res, next) => {
   next();
 };
 
+// `:id` bir yorum ID'si: yorum → görev → proje → çalışma alanı üyeliği, tek sorgu.
+export const loadCommentMembership: RequestHandler = async (
+  req,
+  _res,
+  next,
+) => {
+  const commentId = req.params.id;
+  if (!isUuid(commentId)) throw notFound();
+  await attachMembership(req, {
+    workspace: {
+      projects: {
+        some: { issues: { some: { comments: { some: { id: commentId } } } } },
+      },
+    },
+  });
+  req.commentId = commentId;
+  next();
+};
+
 // loadMembership'ten sonra: rol `min`'den düşükse 403. Üye olduğu zaten belli,
 // kaynağın varlığını bilmesinde sakınca yok.
 export function requireRole(min: Role): RequestHandler {
@@ -106,7 +131,7 @@ export function requireRole(min: Role): RequestHandler {
       throw new Error("requireRole, loadMembership'ten sonra kullanılmalı");
     }
     if (!hasRole(req.membership.role, min)) {
-      throw new HttpError(403, "FORBIDDEN", "Bu işlem için yetkiniz yok");
+      throw forbidden();
     }
     next();
   };
