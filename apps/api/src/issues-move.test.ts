@@ -425,3 +425,152 @@ describe("yetki", () => {
     expect(res.status).toBe(404);
   });
 });
+
+// Faz 2 faz sonu: uç durumlar.
+describe("move edge cases", () => {
+  it("null/null inside its own non-empty column is a stale board → 409, nothing changes", async () => {
+    // A backlog'da tek değil (B ve C de orada): "sütun boş" iddiası yanlış.
+    const res = await move(a, {
+      status: "backlog",
+      afterId: null,
+      beforeId: null,
+    });
+
+    expect(res.status).toBe(409);
+    expect(await board()).toEqual({ backlog: ["A", "B", "C"] });
+  });
+
+  it("null/null for the only card of its column succeeds; closedAt in done is preserved", async () => {
+    await move(a, { status: "done", afterId: null, beforeId: null });
+    const closed = await prisma.issue.findUniqueOrThrow({ where: { id: a } });
+
+    const res = await move(a, {
+      status: "done",
+      afterId: null,
+      beforeId: null,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.issue.closedAt).toBe(closed.closedAt!.toISOString());
+  });
+
+  it("moving the top card to the top again (afterId null, beforeId = next) keeps the order", async () => {
+    const res = await move(a, {
+      status: "backlog",
+      afterId: null,
+      beforeId: b,
+    });
+
+    expect(res.status).toBe(200);
+    expect(await board()).toEqual({ backlog: ["A", "B", "C"] });
+  });
+
+  it("moving the last card to the end again (beforeId null) keeps the order", async () => {
+    const res = await move(c, {
+      status: "backlog",
+      afterId: b,
+      beforeId: null,
+    });
+
+    expect(res.status).toBe(200);
+    expect(await board()).toEqual({ backlog: ["A", "B", "C"] });
+  });
+
+  it("60 moves into the same gap keep the order and the rank length reasonable", async () => {
+    // Hep son kartı ilk ikisinin arasına koy: anahtar her adımda aynı boşlukta daralır.
+    const order = ["A", "B", "C"];
+    const ids: Record<string, string> = { A: a, B: b, C: c };
+    for (let i = 0; i < 60; i++) {
+      const last = order.pop()!;
+      const res = await move(ids[last]!, {
+        status: "backlog",
+        afterId: ids[order[0]!]!,
+        beforeId: ids[order[1]!]!,
+      });
+      expect(res.status).toBe(200);
+      order.splice(1, 0, last);
+    }
+
+    expect(await board()).toEqual({ backlog: order });
+    const ranks = (await prisma.issue.findMany()).map((i) => i.rank.length);
+    expect(Math.max(...ranks)).toBeLessThan(30);
+  });
+
+  it.each([
+    ["dizi gövde", [1, 2]],
+    ["null gövde", null],
+    ["beforeId eksik", { status: "todo", afterId: null }],
+    ["status sayı", { status: 1, afterId: null, beforeId: null }],
+  ])("rejects %s with 400", async (_, body) => {
+    const res = await request(app)
+      .post(`/issues/${c}/move`)
+      .set("Cookie", ayse.cookie)
+      .set("Content-Type", "application/json")
+      .send(JSON.stringify(body));
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(await board()).toEqual({ backlog: ["A", "B", "C"] });
+  });
+
+  it("unauthenticated move returns 401 and changes nothing", async () => {
+    const res = await request(app)
+      .post(`/issues/${c}/move`)
+      .send({ status: "todo", afterId: null, beforeId: null });
+
+    expect(res.status).toBe(401);
+    expect(await board()).toEqual({ backlog: ["A", "B", "C"] });
+  });
+
+  it("parallel moves of the same card to different columns: card ends in exactly one, closedAt matches status", async () => {
+    const results = await Promise.all([
+      move(a, { status: "todo", afterId: null, beforeId: null }),
+      move(a, { status: "done", afterId: null, beforeId: null }),
+      move(a, { status: "in_review", afterId: null, beforeId: null }),
+    ]);
+
+    // Hepsi boş sütun hedefliyor, sıraya girip hepsi başarılı olmalı; 500 yok.
+    for (const r of results) expect(r.status).toBe(200);
+    const row = await prisma.issue.findUniqueOrThrow({ where: { id: a } });
+    expect(["todo", "done", "in_review"]).toContain(row.status);
+    expect(row.closedAt === null).toBe(row.status !== "done");
+  });
+
+  it("move racing with delete of the same card: 200 or 404, never 500", async () => {
+    const [moved, deleted] = await Promise.all([
+      move(c, { status: "backlog", afterId: a, beforeId: b }),
+      request(app).delete(`/issues/${c}`).set("Cookie", ayse.cookie),
+    ]);
+
+    expect([200, 404]).toContain(moved.status);
+    expect(deleted.status).toBe(204);
+    expect(await board()).toEqual({ backlog: ["A", "B"] });
+  });
+
+  it("move racing with delete of a neighbor: 200 or 400, never 500", async () => {
+    const [moved, deleted] = await Promise.all([
+      move(c, { status: "backlog", afterId: a, beforeId: b }),
+      request(app).delete(`/issues/${a}`).set("Cookie", ayse.cookie),
+    ]);
+
+    expect([200, 400]).toContain(moved.status);
+    expect(deleted.status).toBe(204);
+    const backlog = (await board()).backlog;
+    expect(backlog).toHaveLength(2);
+  });
+
+  it("beforeId from another project in the same status → 400 on beforeId", async () => {
+    // Komşu aynı statüde ama başka projede: status eşleşmesi tek başına yetmez.
+    const api = await createProject(ayse, workspaceId, "API");
+    const foreignTop = await createIssue("Dış", "backlog", api);
+
+    const res = await move(c, {
+      status: "backlog",
+      afterId: null,
+      beforeId: foreignTop,
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0].path).toBe("beforeId");
+  });
+});

@@ -30,7 +30,7 @@ type GithubProfile = {
   githubId: bigint;
   login: string;
   name: string;
-  avatarUrl: string;
+  avatarUrl: string | null;
   // Doğrulanmış birincil e-posta; yoksa null.
   email: string | null;
 };
@@ -40,7 +40,12 @@ const userSchema = z.object({
   id: z.number().int(),
   login: z.string(),
   name: z.string().nullable(),
-  avatar_url: z.string(),
+  // Web'de <img src> olarak basılıyor: sadece https adresi. Garip bir değer gelirse
+  // girişi bozmak yerine avatarsız devam edilir.
+  avatar_url: z
+    .url({ protocol: /^https$/ })
+    .nullable()
+    .catch(null),
 });
 const emailsSchema = z.array(
   z.object({ email: z.string(), primary: z.boolean(), verified: z.boolean() }),

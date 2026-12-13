@@ -359,3 +359,208 @@ describe("DELETE /projects/:id", () => {
     expect(await prisma.project.count()).toBe(0);
   });
 });
+
+// Faz 2 faz sonu: uç durumlar.
+describe("project edge cases", () => {
+  it.each([
+    ["tek karakter", "W"],
+    ["6 karakter", "WEBAPP"],
+    ["küçük harf", "web"],
+    ["rakamla başlıyor", "1AB"],
+    ["tire", "WE-B"],
+    ["Türkçe harf", "ŞEK"],
+    ["Kiril harf (E'ye benziyor)", "WЕB"],
+    ["baştaki boşluk", " WEB"],
+    ["sondaki yeni satır", "WEB\n"],
+    ["boş", ""],
+  ])("rejects key %s with 400 on the key field", async (_, key) => {
+    const res = await createProject(ayse, workspaceId, { name: "Web", key });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    const paths = (res.body.error.details as { path: string }[]).map(
+      (d) => d.path,
+    );
+    expect(paths).toContain("key");
+    expect(await prisma.project.count()).toBe(0);
+  });
+
+  it.each([
+    ["en kısa", "A1"],
+    ["en uzun", "ABCDE"],
+    ["rakamlı", "Q2025"],
+  ])("accepts boundary key %s", async (_, key) => {
+    const res = await createProject(ayse, workspaceId, { name: "P", key });
+    expect(res.status).toBe(201);
+    expect(res.body.project.key).toBe(key);
+  });
+
+  it("accepts a 100-char name and rejects 101 chars", async () => {
+    const ok = await createProject(ayse, workspaceId, {
+      name: "a".repeat(100),
+      key: "OK",
+    });
+    const tooLong = await createProject(ayse, workspaceId, {
+      name: "a".repeat(101),
+      key: "NO",
+    });
+
+    expect(ok.status).toBe(201);
+    expect(tooLong.status).toBe(400);
+  });
+
+  it("stores a Unicode name (Turkish, emoji, RTL) unchanged", async () => {
+    const name = "Çalışma 🚀 مشروع";
+    const res = await createProject(ayse, workspaceId, { name, key: "UNI" });
+
+    expect(res.status).toBe(201);
+    const get = await request(app)
+      .get(`/projects/${res.body.project.id}`)
+      .set("Cookie", ayse.cookie);
+    expect(get.body.project.name).toBe(name);
+  });
+
+  it("five parallel creates with the same key: exactly one 201, rest 409", async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        createProject(ayse, workspaceId, { name: `P${i}`, key: "RACE" }),
+      ),
+    );
+
+    const statuses = responses.map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 409, 409, 409, 409]);
+    expect(await prisma.project.count()).toBe(1);
+  });
+
+  it("PATCH with the unchanged key is still rejected (key is never accepted)", async () => {
+    const id = await ayseProject();
+
+    const res = await request(app)
+      .patch(`/projects/${id}`)
+      .set("Cookie", ayse.cookie)
+      .send({ name: "Web", key: "WEB" });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("PATCH rejects a whitespace-only name and keeps the old one", async () => {
+    const id = await ayseProject();
+
+    const res = await request(app)
+      .patch(`/projects/${id}`)
+      .set("Cookie", ayse.cookie)
+      .send({ name: "   " });
+
+    expect(res.status).toBe(400);
+    const row = await prisma.project.findUniqueOrThrow({ where: { id } });
+    expect(row.name).toBe("Web");
+  });
+
+  it("viewer and member cannot delete a project (403, nothing deleted)", async () => {
+    const id = await ayseProject();
+    const mehmet = await signUp(app, "Mehmet");
+    const zeynep = await signUp(app, "Zeynep");
+    await addMember(mehmet, "member");
+    await addMember(zeynep, "viewer");
+
+    for (const user of [mehmet, zeynep]) {
+      const res = await request(app)
+        .delete(`/projects/${id}`)
+        .set("Cookie", user.cookie);
+      expect(res.status).toBe(403);
+    }
+    expect(await prisma.project.count()).toBe(1);
+  });
+
+  it("unauthenticated PATCH and DELETE return 401 and change nothing", async () => {
+    const id = await ayseProject();
+
+    const patch = await request(app)
+      .patch(`/projects/${id}`)
+      .send({ name: "X" });
+    const del = await request(app).delete(`/projects/${id}`);
+
+    expect(patch.status).toBe(401);
+    expect(del.status).toBe(401);
+    const row = await prisma.project.findUniqueOrThrow({ where: { id } });
+    expect(row.name).toBe("Web");
+  });
+});
+
+describe("cascade on project and workspace delete", () => {
+  // Proje → görev → (yorum, etiket bağı) zinciri; başka projenin verisi kalmalı.
+  async function seedProject(key: string) {
+    const res = await createProject(ayse, workspaceId, { name: key, key });
+    const projectId = res.body.project.id as string;
+    const label = await request(app)
+      .post(`/projects/${projectId}/labels`)
+      .set("Cookie", ayse.cookie)
+      .send({ name: "bug", color: "#ff0000" });
+    const issue = await request(app)
+      .post(`/projects/${projectId}/issues`)
+      .set("Cookie", ayse.cookie)
+      .send({ title: "Görev" });
+    const issueId = issue.body.issue.id as string;
+    await request(app)
+      .patch(`/issues/${issueId}`)
+      .set("Cookie", ayse.cookie)
+      .send({ labelIds: [label.body.label.id] });
+    await request(app)
+      .post(`/issues/${issueId}/comments`)
+      .set("Cookie", ayse.cookie)
+      .send({ body: "yorum" });
+    return { projectId, issueId };
+  }
+
+  it("deleting a project removes its issues, labels, issue-label links and comments, not other projects'", async () => {
+    const web = await seedProject("WEB");
+    const api = await seedProject("API");
+
+    const res = await request(app)
+      .delete(`/projects/${web.projectId}`)
+      .set("Cookie", ayse.cookie);
+
+    expect(res.status).toBe(204);
+    expect(await prisma.issue.count()).toBe(1);
+    expect(await prisma.label.count()).toBe(1);
+    expect(await prisma.issueLabel.count()).toBe(1);
+    expect(await prisma.comment.count()).toBe(1);
+    expect(
+      await prisma.comment.count({ where: { issueId: api.issueId } }),
+    ).toBe(1);
+  });
+
+  it("deleting a workspace removes the whole project tree", async () => {
+    await seedProject("WEB");
+
+    const res = await request(app)
+      .delete(`/workspaces/${workspaceId}`)
+      .set("Cookie", ayse.cookie);
+
+    expect(res.status).toBe(204);
+    expect(await prisma.issue.count()).toBe(0);
+    expect(await prisma.label.count()).toBe(0);
+    expect(await prisma.issueLabel.count()).toBe(0);
+    expect(await prisma.comment.count()).toBe(0);
+  });
+
+  it("issue endpoints of a deleted project return 404", async () => {
+    const web = await seedProject("WEB");
+    await request(app)
+      .delete(`/projects/${web.projectId}`)
+      .set("Cookie", ayse.cookie);
+
+    const get = await request(app)
+      .get(`/issues/${web.issueId}`)
+      .set("Cookie", ayse.cookie);
+    const list = await request(app)
+      .get(`/projects/${web.projectId}/issues`)
+      .set("Cookie", ayse.cookie);
+    const create = await request(app)
+      .post(`/projects/${web.projectId}/issues`)
+      .set("Cookie", ayse.cookie)
+      .send({ title: "Geç kalan" });
+
+    expect([get.status, list.status, create.status]).toEqual([404, 404, 404]);
+  });
+});

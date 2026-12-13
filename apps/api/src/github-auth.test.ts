@@ -147,6 +147,23 @@ describe("GET /auth/github/callback", () => {
     expect(me.body.user.id).toBe(user.id);
   });
 
+  it.each(["javascript:alert(1)", "http://example.com/a.png", "avatar"])(
+    "https olmayan avatar adresi (%s) saklanmaz, giriş yine çalışır",
+    async (avatar_url) => {
+      server.use(
+        http.get("https://api.github.com/user", () =>
+          HttpResponse.json({ ...GITHUB_USER, avatar_url }),
+        ),
+      );
+
+      const { res } = await githubLogin();
+
+      expect(res.status).toBe(302);
+      const user = await prisma.user.findFirstOrThrow();
+      expect(user.avatarUrl).toBeNull();
+    },
+  );
+
   it("GitHub'da ad yoksa login'i ad olarak kullanır", async () => {
     server.use(
       http.get("https://api.github.com/user", () =>

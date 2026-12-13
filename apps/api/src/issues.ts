@@ -222,7 +222,9 @@ issuesRouter.patch(
           // @updatedAt sadece görevin kendi kolonları değişince yazılıyor; sadece etiketler
           // değişse de güncellensin (Faz 3'te istemciler eski olayları buna göre eler).
           updatedAt: new Date(),
-          // İç içe yazma tek transaction: eski bağlar silinir, yenileri eklenir.
+          // İç içe yazma tek transaction: eski bağlar silinir, yenileri eklenir. Prisma önce
+          // görev satırını (updatedAt) güncelleyip kilitliyor; aynı göreve paralel PATCH bu
+          // kilitte bekliyor, bu yüzden bağlar karışmıyor ve unique ihlali çıkmıyor (testli).
           ...(labelIds && {
             labels: {
               deleteMany: {},

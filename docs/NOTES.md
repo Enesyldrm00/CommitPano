@@ -27,7 +27,7 @@
 - Log redact yolları tek seviye iç içeliği kapsıyor (`*.password`); `{ body: { user: { password } } }` gizlenmez. Faz 1'de auth gövdeleri ve token alanları için genişletilmeli.
 - Üretimde çerez `secure`: Express, Caddy arkasındaki isteği HTTPS saymazsa (`trust proxy` yoksa) express-session çerezi hiç yazmaz ve giriş sessizce çalışmaz. Faz 3'te `trust proxy` şart.
 - Hız sınırı IP'ye göre (`req.ip`). `trust proxy` yoksa üretimde herkes Caddy'nin IP'sinden geliyor görünür ve 10 istekten sonra **tüm kullanıcılar** 429 alır. Aynı Faz 3 maddesi.
-- Web'de `RequireAuth` (401 → `/login`, 5xx → "Tekrar dene") ve giriş/kayıt formları için bileşen testi yok; jsdom Faz 2'de geliyor. Oturumu açık kullanıcı `/login`/`/register`'a girerse formu görüyor (yönlendirme yok).
+- Web'de `RequireAuth` (401 → `/login`, 5xx → "Tekrar dene") ve giriş/kayıt formları için bileşen testi yok; jsdom gelmedi; Faz 2'de bileşen testleri `renderToStaticMarkup` ile yapıldı, etkileşim testleri Faz 6'da Playwright ile. Oturumu açık kullanıcı `/login`/`/register`'a girerse formu görüyor (yönlendirme yok).
 - Sunucu kapanırken bağlantıları düzgün kapatma (graceful shutdown) yok; Faz 3'te Docker'a geçerken eklenecek.
 
 ## Faz 1 — Kimlik ve çalışma alanları
@@ -50,7 +50,7 @@
 - `packages/shared` göreli importlarda `.ts` uzantısı kullanıyor (`allowImportingTsExtensions`). Faz 3'te API `tsc` ile derlenip JS üretilirse bu importlar ya `rewriteRelativeImportExtensions` ile yeniden yazılmalı ya da shared ayrıca derlenmeli.
 - `?next=` sadece e-posta/şifre girişinde korunuyor; GitHub ile giriş akışı her zaman `/`'a dönüyor (davet linkine GitHub ile gelen kullanıcı linki yeniden açmalı).
 - Davet linki sadece oluşturma yanıtında var; listeleme ya da iptal ucu yok. Yanlış kişiye giden link 7 gün geçerli kalır (ROADMAP kapsamı böyle). Daveti oluşturan çıkarılır ya da admin altına düşerse davet geçersiz olur (kabul 410).
-- Web'de sayfa bileşenleri için test yok (jsdom Faz 2'de); rol seçenekleri ve buton görünürlüğü shared'daki testli fonksiyonlardan geliyor, ama sayfaların kendisi henüz sadece tarayıcıda elle denenebiliyor.
+- Web'de sayfa bileşenleri için test yok (etkileşim testleri Faz 6'da Playwright ile); rol seçenekleri ve buton görünürlüğü shared'daki testli fonksiyonlardan geliyor, ama sayfaların kendisi henüz sadece tarayıcıda elle denenebiliyor.
 - `requireAuth` sadece oturumda `userId` var mı diye bakıyor; kullanıcının hâlâ var olduğunu kontrol etmiyor. Silinmiş kullanıcı oturumu şimdilik `/me`'de ve `POST /workspaces`'te (FK ihlali) yakalanıp 401'e çevriliyor. Hesap silme ucu eklenirse bu kontrol `requireAuth`'a taşınmalı.
 - Üretimde `trust proxy` henüz yok (Faz 3 maddesi). Olmazsa Caddy arkasında hız sınırı herkesi tek IP sayar ve `secure` çerez yazılmaz.
 
@@ -72,14 +72,22 @@
 - **Yorumlar:** `GET/POST /issues/:id/comments`, `PATCH/DELETE /comments/:id`. Düzenlemeyi sadece yazan (member+), silmeyi yazan ya da admin+ yapar; `editedAt`.
 - **Markdown güvenliği:** `Markdown` bileşeni: react-markdown (`skipHtml`) + rehype-sanitize; `dangerouslySetInnerHTML` yok. Bileşen testi `renderToStaticMarkup` ile (jsdom yok).
 - **Web:** Kanban panosu (5 sütun, dnd-kit, fare ve klavye, Türkçe ekran okuyucu duyuruları), sütun başında hızlı ekleme, görev detay paneli (`?issue=<id>`, shadcn Sheet): başlık, açıklama (Yaz/Önizle), öncelik, atanan, etiketler, yorumlar.
-- **Testler:** shared 51, API 687, web 126. Yatay yetki tablosu proje, etiket, görev, taşıma ve yorum uçlarını da kapsıyor.
+- **Testler:** shared 51, API 768, web 181 (faz sonu dahil). Yatay yetki tablosu proje, etiket, görev, taşıma ve yorum uçlarını da kapsıyor.
 
 **Kırılgan noktalar**
 
 - Panelde değişiklikler iyimser değil: seçici ve checkbox sunucu yanıtını bekliyor (Faz 3'te iyimser güncelleme). Aynı görevi iki kişi aynı anda düzenlerse son yazan kazanır, diğerinin ekranı sayfa yenilenene kadar eski kalır (Faz 3 canlı güncelleme).
 - Görev paneli görevi panonun önbelleğinden okuyor; panonun yüklü olmadığı bir yerden (ör. arama sonucu, Faz 5) açılacaksa `GET /issues/:id` ile ayrı çekmek gerekecek.
 - Yorum yazarı çalışma alanından çıkarılırsa yorumları kalıyor ve adı görünmeye devam ediyor (kullanıcı silme kapsam dışı).
+- Web'de CSP ve diğer güvenlik başlıkları yok (`next.config.ts` `headers()`); XSS koruması Markdown bileşeninde. Faz 3'te yayından önce eklenmeli (security-check önerisi).
 - `next dev`'de "Could not validate that a segment in your UI has instant navigation" konsol hatası sürüyor (Faz 1 sayfalarında da var; `next build` temiz). Henüz ele alınmadı.
+
+**Faz sonu rutini**
+
+- `test-writer` 125 uç durum testi ekledi. Kapsadıkları: önek kuralları ve çakışma yarışı, silmede cascade, paralel taşıma/oluşturma/etiket yarışları, Unicode ve sınır değerleri, 21 Markdown XSS vektörü. Bulduğu 1 hata düzeltildi: kart sütunun boş alanına bırakılınca ve önizleme henüz uygulanmamışsa `neighbors` ilk kartı komşu sanıyordu, kart sütunun başına düşüyordu. Bırakma mantığı saf `dropColumns`'a çıkarıldı ve testlendi.
+- `security-check`: kritik bulgu yok, `pnpm audit --prod` temiz. GitHub avatar adresi artık yalnızca `https` kabul ediyor, değilse avatarsız devam ediliyor. CSP notu Faz 3'e bırakıldı.
+- `reviewer`: kritik bulgu yok. NOTES'taki bayat maddeler güncellendi, hiçbir şey doğrulamayan bir XSS vakası açık bir teste çevrildi, paralel etiket PATCH'inin neden güvenli olduğu koda yorum olarak yazıldı. Markdown testindeki el yazımı entity çözücü karmaşık ama kendini doğruluyor; jsdom/Playwright gelince sadeleşebilir.
+- Son durum: shared 51, API 768, web 181 test.
 
 ## Kararlar
 
@@ -210,7 +218,7 @@ Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
 - **Viewer'a görev atanabiliyor:** ROADMAP "çalışma alanı üyesi" diyor; atanmak yetki vermiyor.
 - **`keyBetween` sona eklemede ortaya değil bir sonraki basamağa geçiyor (reviewer önerisi):** Sona ekleme en sık durum (yeni görev, `done` sütunu). Orta noktayla her ~5 eklemede bir karakter uzuyordu; sütun ~13 bin eklemede btree index satır sınırına (~2,7 KB) dayanırdı. `da + 1` ile ~61 eklemede bir karakter (1000 eklemede ~17 karakter, testli). Araya ve başa eklemede orta nokta kalıyor; aynı noktaya 1000 ekleme ≤ 201 karakter.
 - **Çıkarılan üyenin görev atamaları kalıyor:** Atanmak yetki vermiyor; geçmişte kimin üzerinde olduğu bilgisi korunuyor. Yeni atamada üyelik kontrol ediliyor (transaction dışında: kontrolden hemen sonra çıkarılan biri atanabilir, zararsız yarış).
-- **Move ucu da proje satırını kilitlemeli (Faz 2, sıradaki alt görev):** "Aynı sütunda aynı rank çıkmaz" garantisi görev oluşturmadaki proje kilidinden geliyor. Move kilitlemezse sona taşıma ile paralel bir oluşturma aynı rank'ı üretebilir; sonraki `keyBetween(a, b)` `a >= b` ile patlar.
+- **Move ucu da proje satırını kilitliyor:** "Aynı sütunda aynı rank çıkmaz" garantisi görev oluşturmadaki proje kilidinden geliyor. Move kilitlemeseydi sona taşıma ile paralel bir oluşturma aynı rank'ı üretebilirdi; sonraki `keyBetween(a, b)` `a >= b` ile patlardı.
 - **Sıralama tutarlılık testi iki yönlü (`test/ranking-order.test.ts`):** ~600 anahtar (keyBetween'in rastgele eklemeleri + rastgele geçerli base62) veritabanına yazılıp `ORDER BY rank` ile JS `sort()` karşılaştırılıyor. Kanıtın öbür yarısı: aynı veri `COLLATE "und-x-icu"` ile sıralanınca sıra ayrışıyor; yani `COLLATE "C"` süs değil, gerçekten gerekli. Rastgelelik sabit tohumlu (hata çıkarsa aynı girdi tekrar üretilir).
 - **Move ucunda komşular bitişik olmalı, değilse 409 CONFLICT (Enes onayı, 2026-12-13; ROADMAP güncellendi):** İstemcinin panosu eskiyse (biri araya kart koymuşsa) verdiği komşular arasında başka kart var; o aralıkta üretilen rank o kartla çakışabilir ya da sıra beklenmedik olur. Sunucu aralıktaki kartları sayıyor (taşınan hariç); varsa "pano güncel değil" 409, istemci yeniden çeker. "İki komşu da null" da "sütun boş" iddiası; sütun doluysa 409. Aynı boşluğa iki paralel taşımada biri 200, diğeri 409 (testli). Komşu yoksa, başka projede, başka sütunda ya da başka çalışma alanındaysa hepsi aynı 400 (varlık sızmaz); ters sıralı komşular da 400 (`keyBetween` 500 fırlatmasın).
 - **Move proje satırını `FOR NO KEY UPDATE` ile kilitliyor:** Görev oluşturmadaki sayaç UPDATE'iyle aynı kilit; aynı projedeki taşıma ve oluşturmalar sıraya giriyor, komşu rank'ları okunduktan sonra değişemiyor. Görevin durumu kilitten sonra yeniden okunuyor (`closedAt` kararı güncel duruma göre).

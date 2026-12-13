@@ -32,6 +32,7 @@ import {
 import { QuickAdd } from "@/components/board/quick-add";
 import { ApiError, apiFetch } from "@/lib/api";
 import {
+  dropColumns,
   findColumn,
   isStatus,
   moveCard,
@@ -39,7 +40,6 @@ import {
   STATUS_LABELS,
   toColumns,
   upsertIssue,
-  type Columns,
 } from "@/lib/board";
 import {
   issuePath,
@@ -183,12 +183,7 @@ export function KanbanBoard({
       return;
     }
 
-    // Aynı sütunda bir kartın üstüne bırakıldıysa o kartın yerine geçer.
-    let next: Columns = columns;
-    const overId = String(over.id);
-    if (!isStatus(overId) && overId !== id) {
-      next = moveCard(columns, id, to, columns[to].indexOf(overId));
-    }
+    const next = dropColumns(columns, id, to, String(over.id));
     setColumns(next);
 
     const body = { status: to, ...neighbors(next[to], id) };

@@ -379,3 +379,131 @@ describe("başka çalışma alanından erişim", () => {
     expect(comments.map((c) => c.body)).toEqual(["gizli"]);
   });
 });
+
+// Faz 2 faz sonu: uç durumlar.
+describe("comment edge cases", () => {
+  it("accepts exactly 10000 chars and rejects 10001", async () => {
+    const ok = await postComment(ayse, "a".repeat(10_000));
+    const tooLong = await postComment(ayse, "a".repeat(10_001));
+
+    expect(ok.status).toBe(201);
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.details[0].path).toBe("body");
+    expect(await prisma.comment.count()).toBe(1);
+  });
+
+  it("10000 limit counts code points: 10000 emoji pass, 10001 do not", async () => {
+    // "😀" iki UTF-16 birimi ama Zod uzunluğu kod noktasıyla sayıyor. Davranışı sabitliyoruz:
+    // emoji yazan kullanıcı sınıra yarı yolda takılmaz.
+    const ok = await postComment(ayse, "😀".repeat(10_000));
+    const tooLong = await postComment(ayse, "😀".repeat(10_001));
+
+    expect(ok.status).toBe(201);
+    expect(tooLong.status).toBe(400);
+  });
+
+  it("round-trips Unicode, RTL, zero-width and raw HTML unchanged (rendering sanitizes, not storage)", async () => {
+    const body = "Şöyle 👩‍💻 مرحبا\u200b\u202E <script>alert(1)</script>";
+
+    const created = await postComment(ayse, body);
+    const list = await request(app)
+      .get(`/issues/${issueId}/comments`)
+      .set("Cookie", ayse.cookie);
+
+    expect(created.body.comment.body).toBe(body);
+    expect(list.body.comments[0].body).toBe(body);
+  });
+
+  it.each([
+    ["sayı", 42],
+    ["null", null],
+    ["nesne", { text: "x" }],
+    ["sadece boşluk ve satır sonu", " \n\t \r\n"],
+  ])("rejects body %s with 400", async (_, body) => {
+    const res = await postComment(ayse, body);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(await prisma.comment.count()).toBe(0);
+  });
+
+  it("PATCH over the limit → 400 and the comment is unchanged", async () => {
+    const id = await commentOf(ayse, "orijinal");
+
+    const res = await editComment(ayse, id, "a".repeat(10_001));
+
+    expect(res.status).toBe(400);
+    const row = await prisma.comment.findUniqueOrThrow({ where: { id } });
+    expect(row.body).toBe("orijinal");
+    expect(row.editedAt).toBeNull();
+  });
+
+  it("client cannot set author, issue or editedAt on create", async () => {
+    const mehmet = await addMember("Mehmet", "member");
+
+    const res = await request(app)
+      .post(`/issues/${issueId}/comments`)
+      .set("Cookie", ayse.cookie)
+      .send({
+        body: "x",
+        authorId: mehmet.id,
+        editedAt: "2000-01-01T00:00:00.000Z",
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.comment.author.id).toBe(ayse.id);
+    expect(res.body.comment.editedAt).toBeNull();
+  });
+
+  it("parallel deletes of the same comment: one 204, rest 404", async () => {
+    const id = await commentOf(ayse);
+
+    const responses = await Promise.all(
+      Array.from({ length: 3 }, () => deleteComment(ayse, id)),
+    );
+
+    expect(responses.map((r) => r.status).sort()).toEqual([204, 404, 404]);
+  });
+
+  it("edit racing with delete: edit is 200 or 404, never 500", async () => {
+    const id = await commentOf(ayse);
+
+    const [edited, deleted] = await Promise.all([
+      editComment(ayse, id, "yeni"),
+      deleteComment(ayse, id),
+    ]);
+
+    expect([200, 404]).toContain(edited.status);
+    expect(deleted.status).toBe(204);
+    expect(await prisma.comment.count()).toBe(0);
+  });
+
+  it("unauthenticated read, write, edit and delete return 401", async () => {
+    const id = await commentOf(ayse);
+
+    const responses = await Promise.all([
+      request(app).get(`/issues/${issueId}/comments`),
+      request(app).post(`/issues/${issueId}/comments`).send({ body: "x" }),
+      request(app).patch(`/comments/${id}`).send({ body: "x" }),
+      request(app).delete(`/comments/${id}`),
+    ]);
+
+    expect(responses.map((r) => r.status)).toEqual([401, 401, 401, 401]);
+    expect(await prisma.comment.count()).toBe(1);
+  });
+
+  it("a comment author removed from the workspace is still shown on old comments", async () => {
+    const mehmet = await addMember("Mehmet", "member");
+    await commentOf(mehmet, "eski yorum");
+    await prisma.membership.delete({
+      where: { userId_workspaceId: { userId: mehmet.id, workspaceId } },
+    });
+
+    const res = await request(app)
+      .get(`/issues/${issueId}/comments`)
+      .set("Cookie", ayse.cookie);
+
+    expect(res.status).toBe(200);
+    expect(res.body.comments[0].author.id).toBe(mehmet.id);
+  });
+});

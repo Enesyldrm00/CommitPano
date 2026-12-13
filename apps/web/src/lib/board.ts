@@ -74,12 +74,34 @@ export function moveCard(
   return result;
 }
 
+// Kart bırakıldığında panonun son hâli. overId: kartın üstüne bırakıldığı kart ya da
+// sütun (boş alan). Karta bırakıldıysa o kartın yerine geçer. Sütuna bırakıldıysa
+// onDragOver önizlemesi kartı zaten oraya koymuştur; koymadıysa (önizleme henüz
+// uygulanmadı) kart sütunun sonuna eklenir. Diğer durumlarda pano olduğu gibi kalır.
+export function dropColumns(
+  columns: Columns,
+  id: string,
+  to: IssueStatus,
+  overId: string,
+): Columns {
+  if (!isStatus(overId) && overId !== id) {
+    return moveCard(columns, id, to, columns[to].indexOf(overId));
+  }
+  if (!columns[to].includes(id)) {
+    return moveCard(columns, id, to, columns[to].length);
+  }
+  return columns;
+}
+
 // Kartın sütunundaki komşuları: move ucunun beklediği biçim (null = sütunun ucu).
+// Kart sütunda yoksa null/null: indexOf -1 ile ilk kartı "sonraki" sanmasın. Sütun
+// doluysa sunucu bunu "pano eski" sayıp 409 döner, pano yeniden çekilir.
 export function neighbors(
   column: string[],
   id: string,
 ): { afterId: string | null; beforeId: string | null } {
   const index = column.indexOf(id);
+  if (index === -1) return { afterId: null, beforeId: null };
   return {
     afterId: column[index - 1] ?? null,
     beforeId: column[index + 1] ?? null,

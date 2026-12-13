@@ -260,3 +260,111 @@ describe("DELETE /labels/:id", () => {
     expect(await prisma.label.count()).toBe(1);
   });
 });
+
+// Faz 2 faz sonu: uç durumlar.
+describe("label edge cases", () => {
+  it("accepts a 50-char and a Unicode name", async () => {
+    const long = await createLabel(ayse, {
+      name: "a".repeat(50),
+      color: "#000000",
+    });
+    const unicode = await createLabel(ayse, {
+      name: "öncelikli 🔥",
+      color: "#000000",
+    });
+
+    expect(long.status).toBe(201);
+    expect(unicode.status).toBe(201);
+    expect(unicode.body.label.name).toBe("öncelikli 🔥");
+  });
+
+  it("a name that only differs by surrounding spaces conflicts (409)", async () => {
+    await ayseLabel("bug");
+
+    const res = await createLabel(ayse, { name: "  bug  ", color: "#000000" });
+
+    expect(res.status).toBe(409);
+  });
+
+  it("five parallel creates with the same name: one 201, rest 409", async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        createLabel(ayse, { name: "bug", color: "#ff0000" }),
+      ),
+    );
+
+    expect(responses.map((r) => r.status).sort()).toEqual([
+      201, 409, 409, 409, 409,
+    ]);
+    expect(await prisma.label.count()).toBe(1);
+  });
+
+  it("renaming a label to its own current name is not a conflict", async () => {
+    const id = await ayseLabel("bug");
+
+    const res = await request(app)
+      .patch(`/labels/${id}`)
+      .set("Cookie", ayse.cookie)
+      .send({ name: "bug" });
+
+    expect(res.status).toBe(200);
+  });
+
+  it("PATCH with an invalid color → 400 on color, label unchanged", async () => {
+    const id = await ayseLabel("bug", "#ff0000");
+
+    const res = await request(app)
+      .patch(`/labels/${id}`)
+      .set("Cookie", ayse.cookie)
+      .send({ color: "blue" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0].path).toBe("color");
+    const row = await prisma.label.findUniqueOrThrow({ where: { id } });
+    expect(row.color).toBe("#ff0000");
+  });
+
+  it("viewer cannot PATCH or DELETE a label (403, unchanged)", async () => {
+    const id = await ayseLabel("bug");
+    const veli = await signUp(app, "Veli");
+    await addMember(veli, "viewer");
+
+    const patch = await request(app)
+      .patch(`/labels/${id}`)
+      .set("Cookie", veli.cookie)
+      .send({ name: "x" });
+    const del = await request(app)
+      .delete(`/labels/${id}`)
+      .set("Cookie", veli.cookie);
+
+    expect([patch.status, del.status]).toEqual([403, 403]);
+    const row = await prisma.label.findUniqueOrThrow({ where: { id } });
+    expect(row.name).toBe("bug");
+  });
+
+  it("PATCH cannot move a label to another project (projectId ignored)", async () => {
+    const id = await ayseLabel("bug");
+    const other = await createProject("API");
+
+    const res = await request(app)
+      .patch(`/labels/${id}`)
+      .set("Cookie", ayse.cookie)
+      .send({ name: "bug2", projectId: other });
+
+    // Şema bilinmeyen alanı atıyor: ad değişir, proje değişmez.
+    expect(res.status).toBe(200);
+    expect(res.body.label.projectId).toBe(projectId);
+  });
+
+  it("parallel deletes of the same label: one 204, rest 404", async () => {
+    const id = await ayseLabel("bug");
+
+    const responses = await Promise.all(
+      Array.from({ length: 3 }, () =>
+        request(app).delete(`/labels/${id}`).set("Cookie", ayse.cookie),
+      ),
+    );
+
+    expect(responses.map((r) => r.status).sort()).toEqual([204, 404, 404]);
+  });
+});

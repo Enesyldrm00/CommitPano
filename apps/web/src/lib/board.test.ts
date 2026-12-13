@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   compareIssues,
+  dropColumns,
   findColumn,
   isStatus,
   moveCard,
@@ -157,5 +158,159 @@ describe("yol ve anahtar yardımcıları", () => {
       expect(url.pathname.split("/")).toHaveLength(3);
       expect(url.search + url.hash).toBe("");
     }
+  });
+});
+
+// Faz 2 faz sonu: saf fonksiyonların kenarları.
+describe("board edge cases", () => {
+  it("toColumns of an empty list has all five columns empty", () => {
+    expect(toColumns([])).toEqual(empty);
+  });
+
+  it("toColumns does not mutate (reorder) the input array", () => {
+    const list = [issue("b", "todo", "V"), issue("a", "backlog", "F")];
+    const copy = [...list];
+
+    toColumns(list);
+
+    expect(list).toEqual(copy);
+  });
+
+  it("compareIssues returns 0 for the same status and rank", () => {
+    expect(
+      compareIssues(issue("a", "todo", "V"), issue("b", "todo", "V")),
+    ).toBe(0);
+  });
+
+  it("a rank that is a prefix of another sorts first ('a' < 'aV')", () => {
+    const columns = toColumns([
+      issue("uzun", "todo", "aV"),
+      issue("kisa", "todo", "a"),
+    ]);
+    expect(columns.todo).toEqual(["kisa", "uzun"]);
+  });
+
+  it("moveCard into an empty column", () => {
+    const columns: Columns = { ...empty, backlog: ["a", "b"] };
+
+    const moved = moveCard(columns, "a", "done", 0);
+
+    expect(moved.backlog).toEqual(["b"]);
+    expect(moved.done).toEqual(["a"]);
+  });
+
+  it("moveCard within the same column uses the index after removal", () => {
+    // [a,b,c] içinden a çıkar → [b,c]; index 2 = sona.
+    const columns: Columns = { ...empty, backlog: ["a", "b", "c"] };
+
+    expect(moveCard(columns, "a", "backlog", 2).backlog).toEqual([
+      "b",
+      "c",
+      "a",
+    ]);
+    expect(moveCard(columns, "a", "backlog", 0).backlog).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
+  it("moveCard of an unknown card inserts it into the target without duplicating", () => {
+    const columns: Columns = { ...empty, todo: ["x"] };
+
+    const moved = moveCard(columns, "yeni", "todo", 1);
+
+    expect(moved.todo).toEqual(["x", "yeni"]);
+    expect(Object.values(moved).flat()).toHaveLength(2);
+  });
+
+  it("moveCard leaves untouched columns referentially equal and never duplicates a card", () => {
+    const columns: Columns = { ...empty, backlog: ["a", "b"], todo: ["x"] };
+
+    const moved = moveCard(columns, "a", "todo", 0);
+
+    expect(moved.done).toBe(columns.done);
+    const all = Object.values(moved).flat();
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("neighbors of a column with two cards", () => {
+    expect(neighbors(["a", "b"], "a")).toEqual({
+      afterId: null,
+      beforeId: "b",
+    });
+    expect(neighbors(["a", "b"], "b")).toEqual({
+      afterId: "a",
+      beforeId: null,
+    });
+  });
+
+  // 🐞 Kart sütunda yoksa indexOf -1 döner ve ilk kart beforeId olarak raporlanıyor:
+  it("neighbors: kart sütunda yoksa null/null (ilk kartı komşu sanmaz)", () => {
+    expect(neighbors(["a", "b"], "zz")).toEqual({
+      afterId: null,
+      beforeId: null,
+    });
+  });
+
+  it("upsertIssue does not mutate the input list", () => {
+    const list = [issue("a", "backlog", "F")];
+
+    upsertIssue(list, issue("a", "done", "V"));
+
+    expect(list.map((i) => i.status)).toEqual(["backlog"]);
+  });
+
+  it("upsertIssue keeps a single copy when the id already exists", () => {
+    const list = [issue("a", "backlog", "F"), issue("b", "backlog", "V")];
+
+    const result = upsertIssue(list, issue("a", "backlog", "k"));
+
+    expect(result.map((i) => i.id)).toEqual(["b", "a"]);
+  });
+
+  it.each([null, undefined, 0, "TODO", "Done", "", "__proto__", "toString"])(
+    "isStatus(%j) is false",
+    (value) => {
+      expect(isStatus(value)).toBe(false);
+    },
+  );
+});
+
+describe("dropColumns", () => {
+  const base = (): Columns => ({
+    backlog: ["a", "b"],
+    todo: ["c"],
+    in_progress: [],
+    in_review: [],
+    done: [],
+  });
+
+  it("karta bırakınca o kartın yerine geçer", () => {
+    expect(dropColumns(base(), "b", "backlog", "a").backlog).toEqual([
+      "b",
+      "a",
+    ]);
+  });
+
+  it("sütuna bırakıldı, önizleme kartı oraya koymamış: sona ekler", () => {
+    const next = dropColumns(base(), "a", "todo", "todo");
+
+    expect(next.todo).toEqual(["c", "a"]);
+    expect(next.backlog).toEqual(["b"]);
+  });
+
+  it("sütuna bırakıldı, önizleme kartı zaten koymuş: pano aynı kalır", () => {
+    const columns = base();
+    expect(dropColumns(columns, "c", "todo", "todo")).toBe(columns);
+  });
+
+  it("kendi üstüne bırakılınca pano aynı kalır", () => {
+    const columns = base();
+    expect(dropColumns(columns, "a", "backlog", "a")).toBe(columns);
+  });
+
+  it("boş sütuna bırakınca tek kart olur", () => {
+    expect(dropColumns(base(), "c", "done", "done").done).toEqual(["c"]);
   });
 });

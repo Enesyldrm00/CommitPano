@@ -578,3 +578,212 @@ describe("DELETE /issues/:id", () => {
     expect(await prisma.issue.count()).toBe(1);
   });
 });
+
+// Faz 2 faz sonu: uç durumlar.
+describe("issue input edge cases", () => {
+  it("accepts a 200-char title, rejects 201 chars and whitespace-only titles; counter does not move", async () => {
+    const ok = await createIssue(ayse, { title: "a".repeat(200) });
+    const tooLong = await createIssue(ayse, { title: "a".repeat(201) });
+    const blank = await createIssue(ayse, { title: " \t\n " });
+
+    expect(ok.status).toBe(201);
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.details[0].path).toBe("title");
+    expect(blank.status).toBe(400);
+    const project = await prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+    });
+    expect(project.issueCounter).toBe(1);
+  });
+
+  it("accepts a 20000-char description and rejects 20001 chars", async () => {
+    const ok = await createIssue(ayse, {
+      title: "x",
+      description: "d".repeat(20_000),
+    });
+    const tooLong = await createIssue(ayse, {
+      title: "y",
+      description: "d".repeat(20_001),
+    });
+
+    expect(ok.status).toBe(201);
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.details[0].path).toBe("description");
+  });
+
+  it("round-trips Unicode title and description (Turkish, emoji, RTL, zero-width)", async () => {
+    const title = "Şimşek ⚡ إصلاح\u200b";
+    const description = "Çok satırlı\n\n👩‍💻 **kalın** \u202Eters";
+    const id = await ayseIssue({ title, description });
+
+    const res = await request(app)
+      .get(`/issues/${id}`)
+      .set("Cookie", ayse.cookie);
+
+    expect(res.body.issue).toMatchObject({ title, description });
+  });
+
+  it.each([
+    ["bilinmeyen status", { title: "x", status: "archived" }, "status"],
+    ["bilinmeyen priority", { title: "x", priority: "critical" }, "priority"],
+    [
+      "UUID olmayan assigneeId",
+      { title: "x", assigneeId: "ayse" },
+      "assigneeId",
+    ],
+    ["sayı başlık", { title: 42 }, "title"],
+    ["başlık yok", {}, "title"],
+  ])("create rejects %s with 400 on the right field", async (_, body, path) => {
+    const res = await createIssue(ayse, body);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    const paths = (res.body.error.details as { path: string }[]).map(
+      (d) => d.path,
+    );
+    expect(paths).toContain(path);
+    expect(await prisma.issue.count()).toBe(0);
+  });
+
+  it("create ignores client-supplied rank, number, projectId, closedAt and createdById", async () => {
+    const other = await createProject(ayse, workspaceId, "API");
+    const mehmet = await signUp(app, "Mehmet");
+
+    const res = await createIssue(ayse, {
+      title: "x",
+      rank: "!!!",
+      number: 999,
+      projectId: other,
+      closedAt: "2000-01-01T00:00:00.000Z",
+      createdById: mehmet.id,
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.issue).toMatchObject({
+      projectId,
+      number: 1,
+      closedAt: null,
+      createdById: ayse.id,
+    });
+    expect(res.body.issue.rank).not.toBe("!!!");
+  });
+
+  it("PATCH rejects null title and 201-char title, issue unchanged", async () => {
+    const id = await ayseIssue();
+    const before = await prisma.issue.findUniqueOrThrow({ where: { id } });
+
+    const nullTitle = await patchIssue(ayse, id, { title: null });
+    const longTitle = await patchIssue(ayse, id, { title: "a".repeat(201) });
+
+    expect(nullTitle.status).toBe(400);
+    expect(longTitle.status).toBe(400);
+    expect(await prisma.issue.findUniqueOrThrow({ where: { id } })).toEqual(
+      before,
+    );
+  });
+
+  it("unauthenticated create, PATCH and DELETE return 401", async () => {
+    const id = await ayseIssue();
+
+    const responses = await Promise.all([
+      request(app).post(`/projects/${projectId}/issues`).send({ title: "x" }),
+      request(app).patch(`/issues/${id}`).send({ title: "x" }),
+      request(app).delete(`/issues/${id}`),
+    ]);
+
+    expect(responses.map((r) => r.status)).toEqual([401, 401, 401]);
+    expect(await prisma.issue.count()).toBe(1);
+  });
+});
+
+describe("labelIds edge cases", () => {
+  it("one valid label plus a non-existent id → 400, existing labels kept", async () => {
+    const id = await ayseIssue();
+    const bug = await createLabel("bug");
+    await patchIssue(ayse, id, { labelIds: [bug] });
+
+    const res = await patchIssue(ayse, id, {
+      labelIds: [bug, "00000000-0000-4000-8000-000000000000"],
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0].path).toBe("labelIds");
+    expect(
+      (await prisma.issueLabel.findMany({ where: { issueId: id } })).map(
+        (l) => l.labelId,
+      ),
+    ).toEqual([bug]);
+  });
+
+  it("non-UUID label id → 400", async () => {
+    const id = await ayseIssue();
+    const res = await patchIssue(ayse, id, { labelIds: ["bug"] });
+    expect(res.status).toBe(400);
+  });
+
+  it("exactly 20 labels is accepted", async () => {
+    const id = await ayseIssue();
+    const ids = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => createLabel(`l${i}`)),
+    );
+
+    const res = await patchIssue(ayse, id, { labelIds: ids });
+
+    expect(res.status).toBe(200);
+    expect(res.body.issue.labelIds).toHaveLength(20);
+  });
+
+  it("sending the same labelIds twice is idempotent (no duplicate links)", async () => {
+    const id = await ayseIssue();
+    const bug = await createLabel("bug");
+
+    await patchIssue(ayse, id, { labelIds: [bug] });
+    const res = await patchIssue(ayse, id, { labelIds: [bug] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.issue.labelIds).toEqual([bug]);
+    expect(await prisma.issueLabel.count()).toBe(1);
+  });
+
+  it("a same-named label from another project mixed with own label → 400", async () => {
+    // İki etiketin adı da "bug": kontrol adla değil ID ve projeyle yapılmalı.
+    const id = await ayseIssue();
+    const own = await createLabel("bug");
+    const otherProject = await createProject(ayse, workspaceId, "API");
+    const foreign = await createLabel("bug", otherProject);
+
+    const res = await patchIssue(ayse, id, { labelIds: [own, foreign] });
+
+    expect(res.status).toBe(400);
+    expect(await prisma.issueLabel.count()).toBe(0);
+  });
+
+  it("parallel PATCHes with the same labelIds all succeed and leave exactly one link", async () => {
+    const id = await ayseIssue();
+    const bug = await createLabel("bug");
+
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        patchIssue(ayse, id, { labelIds: [bug] }),
+      ),
+    );
+
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+    expect(await prisma.issueLabel.count()).toBe(1);
+  });
+
+  it("parallel PATCHes with different label sets: final set equals one of the requests (no union)", async () => {
+    const id = await ayseIssue();
+    const bug = await createLabel("bug");
+    const ui = await createLabel("ui");
+
+    const responses = await Promise.all([
+      patchIssue(ayse, id, { labelIds: [bug] }),
+      patchIssue(ayse, id, { labelIds: [ui] }),
+    ]);
+
+    expect(responses.map((r) => r.status)).toEqual([200, 200]);
+    const links = await prisma.issueLabel.findMany({ where: { issueId: id } });
+    expect(links).toHaveLength(1);
+  });
+});
