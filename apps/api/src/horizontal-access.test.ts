@@ -142,6 +142,12 @@ const endpoints: Endpoint[] = [
     path: (c) => `/issues/${c.issueId}`,
     minRole: "member",
   },
+  {
+    method: "post",
+    path: (c) => `/issues/${c.issueId}/move`,
+    body: { status: "done", afterId: null, beforeId: null },
+    minRole: "member",
+  },
 ];
 
 const label = (e: Endpoint) =>

@@ -1,6 +1,6 @@
 import type { Role } from "@commitpano/shared";
 import { useQuery } from "@tanstack/react-query";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, idSegment } from "@/lib/api";
 
 // API'nin döndüğü çalışma alanı; `role` oturumdaki kullanıcının oradaki rolü.
 export type Workspace = {
@@ -28,14 +28,9 @@ export const workspaceKeys = {
   members: (id: string) => ["workspaces", id, "members"] as const,
 };
 
-// URL'den gelen ID kodlanarak yola eklenir: elle bozulmuş bir link ("..%2F" ya da
-// "?" içeren) API'de başka bir yola istek attıramasın.
-// "." ve ".." tek başına segment olunca URL'de çözülür (encodeURIComponent onları
-// kodlamaz, %2E de aynı sayılır). Onlar geçersiz bir ID'ye çevrilir; API 404 döner.
+// ID kodlanarak eklenir (idSegment): bozuk bir link başka bir API yoluna kaçamaz.
 export function workspacePath(id: string): string {
-  const segment =
-    id === "." || id === ".." ? "invalid" : encodeURIComponent(id);
-  return `/workspaces/${segment}`;
+  return `/workspaces/${idSegment(id)}`;
 }
 
 export function useWorkspaces() {

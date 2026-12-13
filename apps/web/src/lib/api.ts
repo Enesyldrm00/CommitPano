@@ -11,6 +11,14 @@ export function apiUrl(path: string): string {
   return `${API_URL}${path}`;
 }
 
+// URL'den gelen ID kodlanarak API yoluna eklenir: elle bozulmuş bir link ("..%2F" ya da
+// "?" içeren) API'de başka bir yola istek attıramasın.
+// "." ve ".." tek başına segment olunca URL'de çözülür (encodeURIComponent onları
+// kodlamaz, %2E de aynı sayılır). Onlar geçersiz bir ID'ye çevrilir; API 404 döner.
+export function idSegment(id: string): string {
+  return id === "." || id === ".." ? "invalid" : encodeURIComponent(id);
+}
+
 export type ApiErrorDetail = { path: string; message: string };
 
 export class ApiError extends Error {

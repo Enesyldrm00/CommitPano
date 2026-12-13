@@ -86,6 +86,14 @@ const updateIssueSchema = z
     error: "En az bir alan gönderilmeli",
   });
 
+// Taşıma: hedef sütun ve oradaki komşular (afterId üstte, beforeId altta kalacak kart).
+// null = sütunun ucu. rank'ı istemci değil sunucu hesaplar.
+const moveIssueSchema = z.object({
+  status: z.enum(ISSUE_STATUSES),
+  afterId: z.uuid().nullable(),
+  beforeId: z.uuid().nullable(),
+});
+
 function invalidField(path: string, message: string): HttpError {
   return new HttpError(400, "VALIDATION_ERROR", "Geçersiz istek", [
     { path, message },
@@ -235,6 +243,111 @@ issuesRouter.patch(
           "Bağlanan etiket ya da kullanıcı bulunamadı",
         );
       }
+      throw err;
+    }
+  },
+);
+
+issuesRouter.post(
+  "/issues/:id/move",
+  loadIssueMembership,
+  requireRole("member"),
+  async (req, res) => {
+    const { status, afterId, beforeId } = parse(moveIssueSchema, req.body);
+    const issueId = req.issueId!;
+    if (afterId === issueId || beforeId === issueId) {
+      throw invalidField(
+        afterId === issueId ? "afterId" : "beforeId",
+        "Görev kendi komşusu olamaz",
+      );
+    }
+
+    try {
+      const issue = await prisma.$transaction(async (tx) => {
+        // Görevin projesi değişmez; kilitlemek için önce onu öğren.
+        const target = await tx.issue.findUnique({
+          where: { id: issueId },
+          select: { projectId: true },
+        });
+        if (!target) throw notFound();
+        const { projectId } = target;
+
+        // Görev oluşturmadaki sayaç UPDATE'iyle aynı satır kilidi: aynı projedeki taşıma
+        // ve oluşturmalar sıraya girer, kimse kimsenin okuduğu rank'ları arada değiştiremez.
+        // FOR NO KEY UPDATE: projeye FK ile bağlanan eklemeleri (etiket vb.) bekletmez.
+        await tx.$queryRaw`
+          SELECT id FROM projects WHERE id = ${projectId}::uuid FOR NO KEY UPDATE`;
+
+        // Kilitten sonra güncel hâli: arada başka bir taşıma sütununu değiştirmiş olabilir.
+        const current = await tx.issue.findUnique({
+          where: { id: issueId },
+          select: { status: true, closedAt: true },
+        });
+        if (!current) throw notFound();
+
+        // Komşu aynı projede ve hedef sütunda olmalı. Yoksa, başka projedeyse ya da başka
+        // çalışma alanındaysa aynı 400: başka çalışma alanındaki görevin varlığı sızmaz.
+        async function neighborRank(id: string | null, field: string) {
+          if (id === null) return null;
+          const neighbor = await tx.issue.findUnique({
+            where: { id },
+            select: { projectId: true, status: true, rank: true },
+          });
+          if (neighbor?.projectId !== projectId || neighbor.status !== status) {
+            throw invalidField(field, "Komşu görev hedef sütunda değil");
+          }
+          return neighbor.rank;
+        }
+        const after = await neighborRank(afterId, "afterId");
+        const before = await neighborRank(beforeId, "beforeId");
+        if (after !== null && before !== null && after >= before) {
+          throw invalidField(
+            "beforeId",
+            "afterId'deki görev beforeId'dekinin üstünde olmalı",
+          );
+        }
+
+        // Komşular bitişik olmalı: aralarında (taşınan görev hariç) başka kart varsa istemcinin
+        // panosu eski (biri araya kart koymuş). Devam etsek yeni rank o kartla çakışabilirdi.
+        const between = await tx.issue.count({
+          where: {
+            projectId,
+            status,
+            id: { not: issueId },
+            rank: {
+              ...(after !== null && { gt: after }),
+              ...(before !== null && { lt: before }),
+            },
+          },
+        });
+        if (between > 0) {
+          throw new HttpError(
+            409,
+            "CONFLICT",
+            "Pano güncel değil; yenileyip tekrar deneyin",
+          );
+        }
+
+        return tx.issue.update({
+          where: { id: issueId },
+          data: {
+            status,
+            rank: keyBetween(after, before),
+            // done'a girerken yazılır, done içinde yer değiştirirken korunur, çıkınca temizlenir.
+            closedAt:
+              status !== "done"
+                ? null
+                : current.status === "done"
+                  ? current.closedAt
+                  : new Date(),
+          },
+          select: issueSelect,
+        });
+      });
+      res.json({ issue: toIssue(issue) });
+    } catch (err) {
+      // Kilitten sonra okunup güncellenene kadar görev silinmiş (silme proje kilidini almıyor).
+      if (isRecordNotFound(err)) throw notFound();
       throw err;
     }
   },
