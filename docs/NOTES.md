@@ -89,6 +89,12 @@
 - `reviewer`: kritik bulgu yok. NOTES'taki bayat maddeler güncellendi, hiçbir şey doğrulamayan bir XSS vakası açık bir teste çevrildi, paralel etiket PATCH'inin neden güvenli olduğu koda yorum olarak yazıldı. Markdown testindeki el yazımı entity çözücü karmaşık ama kendini doğruluyor; jsdom/Playwright gelince sadeleşebilir.
 - Son durum: shared 51, API 768, web 181 test.
 
+## Faz 3 — Canlı güncelleme + ilk yayın (devam ediyor)
+
+**Kırılgan noktalar**
+
+- Socket.IO oturumu sadece bağlantı açılırken kontrol ediliyor. Çıkış yapan kullanıcının açık socket'i kapanana kadar bağlı kalıyor ve kendi projelerinin olaylarını almaya devam ediyor (başkasının verisi değil). Web istemcisi çıkışta socket'i kendisi kapatacak (Commit noktası 2); sunucu tarafında `session:<id>` odası açıp çıkışta koparmak ileride eklenebilir. Çalışma alanından çıkarılma ise çözüldü (aşağıda Kararlar).
+
 ## Kararlar
 
 Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
@@ -239,3 +245,11 @@ Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
 - **Panel ve yorumlar tarayıcıda denendi (2026-12-13, Chrome, playwright-core ile, repoya eklenmeden):** tıklayınca/Enter'la açılma, başlık/öncelik/atanan/etiket/açıklama kaydı, XSS içerikli açıklama ve yorum (çalışmadı), yorum düzenleme/silme, Escape, doğrudan link, olmayan görev, Space ile taşıma, viewer'ın salt okunur görünümü: 16/16.
 - **Yorum gövdesi kırpılmıyor:** `trim()` baştaki girintiyi de siliyordu; Markdown'da 4 boşluk kod bloğu demek (reviewer). Sadece "tamamı boşluk mu" kontrol ediliyor. Görev açıklaması da kırpılmadan saklanıyor.
 - **Commit noktası 3 reviewer düzeltmeleri:** `forbidden()` `access.ts`'e taşındı (üç kopyaydı). Yorum düzenleme/silme hata verince liste yeniden çekiliyor (başka yerde silinmiş yorum listede kalmasın). Testlere görev silmede 204, viewer'ın başkasının yorumunu silememesi ve girintinin korunması eklendi.
+- **Socket.IO kimliği HTTP oturum çereziyle (`io.engine.use(sessionMiddleware)`):** Ayrı token yok; aynı Redis oturumu, aynı `httpOnly` çerez. JavaScript'in token saklaması gerekmiyor (XSS'te çalınacak bir şey yok), çıkışta oturum silinince yeni bağlantı da reddediliyor. Bedeli: kontrol sadece el sıkışmada yapılıyor (bkz. Faz 3 kırılgan noktalar).
+- **Express ve Socket.IO aynı HTTP sunucusunda (`http.createServer(app)`):** Tek port, tek Caddy kuralı; çerez aynı host'a gidiyor. `app.listen` bu yüzden bırakıldı.
+- **Yayın tek yardımcıdan (`broadcast` in `realtime.ts`), yanıttan sonra:** Route yazma başarılı olunca HTTP yanıtında döndüğü nesneyi aynen yayınlıyor; başarısız yazma (400/403/404) hiç `broadcast`'a ulaşmıyor. Socket.IO sunucusu modül seviyesinde tutuluyor; Supertest testlerinde kurulmadığı için yayın sessizce atlanıyor, route'lar Socket.IO'yu bilmiyor.
+- **Silinen görevin olayı tam satırla (`delete` + `select`):** Hangi odaya gideceği (`projectId`) ve istemcinin önbellekten çıkaracağı kart aynı nesneden.
+- **`project:join` üyeliği her seferinde veritabanından okuyor:** HTTP'deki `loadProjectMembership` ile aynı tek sorgu; proje yoksa da başka çalışma alanındaysa da `{ ok: false }` (404 kuralının socket karşılığı). Viewer da katılabiliyor (okuma yetkisi). Ack fonksiyon değilse yok sayılıyor, geçersiz ID'de veritabanına gidilmiyor.
+- **Üye çıkarılınca socket'leri o çalışma alanının proje odalarından çıkarılıyor (`leaveWorkspaceRooms`), bağlantı koparılmıyor:** Koparmak kullanıcının diğer çalışma alanlarını da keserdi; sunucunun kopardığı Socket.IO istemcisi de kendiliğinden yeniden bağlanmaz. Reviewer bulgusu (yatay yetki: çıkarılan üye açık bağlantısında görev ve yorumları almaya devam ediyordu).
+- **WebSocket el sıkışmasında Origin kontrolü (`allowRequest`):** Socket.IO'nun `cors` ayarı sadece long-polling'e uygulanır; tarayıcı WebSocket'te CORS yapmaz. Başka bir site kullanıcının çereziyle WebSocket açamasın (CSWSH) diye Origin `WEB_ORIGIN` değilse bağlantı reddediliyor. `SameSite=Lax` ikinci savunma. Origin'i tarayıcı dışı bir istemci taklit edebilir ama onun zaten çerezi yok.
+- **Yanıt ve yayın `try` dışında:** Yayın hata verseydi `catch` → hata işleyici, gönderilmiş yanıtın üstüne yazmaya çalışırdı (`ERR_HTTP_HEADERS_SENT`).

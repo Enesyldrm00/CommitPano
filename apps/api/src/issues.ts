@@ -14,6 +14,7 @@ import {
 import { isForeignKeyViolation, isRecordNotFound, prisma } from "./db.js";
 import { HttpError } from "./errors.js";
 import type { Prisma } from "./generated/prisma/client.js";
+import { broadcast } from "./realtime.js";
 import { requireAuth } from "./session.js";
 import { parse } from "./validate.js";
 
@@ -139,8 +140,9 @@ issuesRouter.post(
     const projectId = req.projectId!;
     await assertAssignable(req.membership!.workspaceId, body.assigneeId);
 
+    let issue: IssueRow;
     try {
-      const issue = await prisma.$transaction(async (tx) => {
+      issue = await prisma.$transaction(async (tx) => {
         // Numara: sayaç atomik artırılır. UPDATE proje satırını transaction sonuna kadar
         // kilitler; aynı projede paralel oluşturmalar burada sıraya girer, numara çakışmaz.
         const counter = await tx.$queryRaw<{ issue_counter: number }[]>`
@@ -170,7 +172,6 @@ issuesRouter.post(
           select: issueSelect,
         });
       });
-      res.status(201).json({ issue: toIssue(issue) });
     } catch (err) {
       // Atanan kişinin kullanıcı satırı arada silinmiş (kullanıcı silme kapsam dışı, savunma).
       if (isForeignKeyViolation(err)) {
@@ -178,6 +179,10 @@ issuesRouter.post(
       }
       throw err;
     }
+    // Yanıt ve yayın try dışında: yayın hata verirse catch'e düşüp gönderilmiş
+    // yanıtın üstüne ikinci bir yanıt yazmaya çalışmasın.
+    res.status(201).json({ issue: toIssue(issue) });
+    broadcast(projectId, "issue:created", toIssue(issue));
   },
 );
 
@@ -214,8 +219,9 @@ issuesRouter.patch(
       }
     }
 
+    let issue: IssueRow;
     try {
-      const issue = await prisma.issue.update({
+      issue = await prisma.issue.update({
         where: { id: issueId },
         data: {
           ...fields,
@@ -234,7 +240,6 @@ issuesRouter.patch(
         },
         select: issueSelect,
       });
-      res.json({ issue: toIssue(issue) });
     } catch (err) {
       if (isRecordNotFound(err)) throw notFound();
       // Kontrolden sonra etiket ya da atanan kullanıcı silinmiş; hangisi olduğu belli değil.
@@ -247,6 +252,8 @@ issuesRouter.patch(
       }
       throw err;
     }
+    res.json({ issue: toIssue(issue) });
+    broadcast(issue.projectId, "issue:updated", toIssue(issue));
   },
 );
 
@@ -264,8 +271,9 @@ issuesRouter.post(
       );
     }
 
+    let issue: IssueRow;
     try {
-      const issue = await prisma.$transaction(async (tx) => {
+      issue = await prisma.$transaction(async (tx) => {
         // Görevin projesi değişmez; kilitlemek için önce onu öğren.
         const target = await tx.issue.findUnique({
           where: { id: issueId },
@@ -346,12 +354,13 @@ issuesRouter.post(
           select: issueSelect,
         });
       });
-      res.json({ issue: toIssue(issue) });
     } catch (err) {
       // Kilitten sonra okunup güncellenene kadar görev silinmiş (silme proje kilidini almıyor).
       if (isRecordNotFound(err)) throw notFound();
       throw err;
     }
+    res.json({ issue: toIssue(issue) });
+    broadcast(issue.projectId, "issue:moved", toIssue(issue));
   },
 );
 
@@ -362,12 +371,19 @@ issuesRouter.delete(
   loadIssueMembership,
   requireRole("member"),
   async (req, res) => {
+    let issue: IssueRow;
     try {
-      await prisma.issue.delete({ where: { id: req.issueId! } });
+      // Silinen satır döner: hangi projenin odasına yayınlanacağı ve istemcinin
+      // önbellekten çıkaracağı kart buradan.
+      issue = await prisma.issue.delete({
+        where: { id: req.issueId! },
+        select: issueSelect,
+      });
     } catch (err) {
       if (isRecordNotFound(err)) throw notFound();
       throw err;
     }
     res.status(204).end();
+    broadcast(issue.projectId, "issue:deleted", toIssue(issue));
   },
 );

@@ -10,6 +10,7 @@ import {
 } from "./access.js";
 import { isForeignKeyViolation, isRecordNotFound, prisma } from "./db.js";
 import type { Prisma } from "./generated/prisma/client.js";
+import { broadcast } from "./realtime.js";
 import { requireAuth } from "./session.js";
 import { parse } from "./validate.js";
 
@@ -63,17 +64,22 @@ commentsRouter.post(
   async (req, res) => {
     const { body } = parse(commentBodySchema, req.body);
 
+    let created;
     try {
-      const comment = await prisma.comment.create({
+      created = await prisma.comment.create({
         data: { body, issueId: req.issueId!, authorId: req.session.userId! },
-        select: commentSelect,
+        // Görevin projesi sadece yayının odası için; yanıtta dönmez.
+        select: { ...commentSelect, issue: { select: { projectId: true } } },
       });
-      res.status(201).json({ comment });
     } catch (err) {
       // Üyelik okunduktan sonra görev silinmiş.
       if (isForeignKeyViolation(err)) throw notFound();
       throw err;
     }
+    // Yanıt ve yayın try dışında (bkz. issues.ts).
+    const { issue, ...comment } = created;
+    res.status(201).json({ comment });
+    broadcast(issue.projectId, "comment:created", comment);
   },
 );
 

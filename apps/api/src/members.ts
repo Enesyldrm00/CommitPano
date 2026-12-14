@@ -16,6 +16,7 @@ import {
 import { prisma } from "./db.js";
 import { HttpError } from "./errors.js";
 import type { Prisma } from "./generated/prisma/client.js";
+import { leaveWorkspaceRooms } from "./realtime.js";
 import { requireAuth } from "./session.js";
 import { parse } from "./validate.js";
 
@@ -140,6 +141,8 @@ membersRouter.delete(
         where: { userId_workspaceId: { userId: targetId, workspaceId } },
       });
     });
+    // Üyelik silindikten sonra: arada katılma denemesi olursa veritabanı zaten reddeder.
+    await leaveWorkspaceRooms(targetId, workspaceId);
     res.status(204).end();
   },
 );
