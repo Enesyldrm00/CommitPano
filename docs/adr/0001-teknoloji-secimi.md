@@ -75,3 +75,10 @@ Modüller, dependency injection, decorator'lar ve guard'lar hazır geliyor. Ama:
 - (−) Prisma 7'de istemci üretimi (`prisma generate`) ve `prisma.config.ts` ek adımlar getiriyor.
 - **Sürüm notu:** TypeScript `~6.0.3`'te tutuluyor; typescript-eslint henüz TS 7'yi desteklemiyor.
   Destek gelince yükseltilecek.
+
+## Güncelleme (2026-12-14)
+
+E-posta bildirimi ve onun için düşünülen kuyruk (BullMQ + ayrı worker) kapsamdan çıkarıldı;
+bildirimler sadece uygulama içi, Socket.IO'nun `user:<id>` odası üzerinden. Bağlam'daki
+"arka plan işleri" kısıtı artık geçerli değil. Redis yığında kalıyor: oturumlar (connect-redis)
+ve hız sınırı sayaçları (rate-limit-redis). Mailpit yerel ortamdan kaldırıldı.

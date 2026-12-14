@@ -5,7 +5,7 @@
 **Ne yapıldı**
 
 - pnpm workspaces monorepo: `apps/api`, `apps/web`, `packages/shared`. Kökte tek ESLint (flat config, tip bilgili kurallar) ve Prettier; `lint`, `typecheck`, `test`, `format` kökten çalışıyor.
-- Yerel ortam Docker Compose'da: PostgreSQL 19, Redis 8.12, Mailpit; testler için ayrı `commitpano_test` veritabanı.
+- Yerel ortam Docker Compose'da: PostgreSQL 19, Redis 8.12 (Mailpit de vardı; e-posta kapsamdan çıkınca kaldırıldı); testler için ayrı `commitpano_test` veritabanı.
 - **API:** Express 5. Ortam değişkenleri açılışta Zod ile doğrulanıyor. Tek tip hata formatı ve merkezi hata işleyici, pino logları (çerez, authorization ve şifre alanları gizli), helmet, sadece `WEB_ORIGIN`'e açık CORS. `/healthz` veritabanı ve Redis'i yokluyor.
 - **Veritabanı:** Prisma 7 ile Bölüm 4'teki 14 tablo ve ilk migration (`rank` kolonu `COLLATE "C"`).
 - **Web:** Next.js 16, Tailwind 4, shadcn/ui; üst bar, kenar çubuğu, açık/koyu tema, API istemcisi, TanStack Query.
@@ -253,3 +253,4 @@ Mülakatta "neden böyle?" diye sorulabilecek teknik kararlar ve gerekçeleri.
 - **Üye çıkarılınca socket'leri o çalışma alanının proje odalarından çıkarılıyor (`leaveWorkspaceRooms`), bağlantı koparılmıyor:** Koparmak kullanıcının diğer çalışma alanlarını da keserdi; sunucunun kopardığı Socket.IO istemcisi de kendiliğinden yeniden bağlanmaz. Reviewer bulgusu (yatay yetki: çıkarılan üye açık bağlantısında görev ve yorumları almaya devam ediyordu).
 - **WebSocket el sıkışmasında Origin kontrolü (`allowRequest`):** Socket.IO'nun `cors` ayarı sadece long-polling'e uygulanır; tarayıcı WebSocket'te CORS yapmaz. Başka bir site kullanıcının çereziyle WebSocket açamasın (CSWSH) diye Origin `WEB_ORIGIN` değilse bağlantı reddediliyor. `SameSite=Lax` ikinci savunma. Origin'i tarayıcı dışı bir istemci taklit edebilir ama onun zaten çerezi yok.
 - **Yanıt ve yayın `try` dışında:** Yayın hata verseydi `catch` → hata işleyici, gönderilmiş yanıtın üstüne yazmaya çalışırdı (`ERR_HTTP_HEADERS_SENT`).
+- **E-posta bildirimi ve BullMQ çıkarıldı, bildirim sadece uygulama içi:** Kuyruk ve worker deseni başka bir projede (Liman) zaten BullMQ ile gösteriliyor; burada tekrarlamak yeni bir şey katmıyor, sadece süre yiyor. Bildirim veritabanına yazılıp Socket.IO `user:<id>` odasına gönderiliyor: canlı altyapının üstüne kuruluyor, çevrimdışı kullanıcı kaçırdığını `GET /notifications` ile görüyor. Redis oturum ve hız sınırı için kalıyor. Aynı kararla kalan fazlar 4'ten 3'e indi (eski Faz 5 ve 6 birleşti; dosya ekleri ve ağır erişilebilirlik işi çıktı), aktivite kaydı Faz 4'e taşındı. ADR-0001'e güncelleme notu eklendi.

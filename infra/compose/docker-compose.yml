@@ -1,4 +1,4 @@
-# Yerel geliştirme ortamı: PostgreSQL, Redis ve Mailpit.
+# Yerel geliştirme ortamı: PostgreSQL ve Redis.
 # Çalıştırma (repo kökünden): docker compose -f infra/compose/docker-compose.yml up -d
 # Buradaki kullanıcı adı/şifreler sadece yerel geliştirme içindir; üretimde kullanılmaz.
 name: commitpano
@@ -32,18 +32,6 @@ services:
       - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
-  mailpit:
-    # Giden e-postaları yakalayan sahte SMTP sunucusu; arayüz: http://localhost:8025
-    image: axllent/mailpit:v1.34
-    ports:
-      - "127.0.0.1:1025:1025" # SMTP
-      - "127.0.0.1:8025:8025" # Web arayüzü
-    healthcheck:
-      test: ["CMD", "/mailpit", "readyz"]
       interval: 5s
       timeout: 3s
       retries: 10
